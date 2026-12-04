@@ -10,8 +10,17 @@ import urllib.error
 import urllib.parse
 import re
 
+PUBLIC_SITE_URL = os.environ.get("PUBLIC_SITE_URL", "https://igyr.co.in").rstrip('/')
+
 app = Flask(__name__, static_folder='.', static_url_path='')
-CORS(app, resources={r"/api/*": {"origins": ["https://igyr-india-get-your-result.onrender.com", "http://127.0.0.1:5005", "http://localhost:5005", "http://127.0.0.1:5500"]}})
+CORS(app, resources={r"/api/*": {"origins": [
+    "https://igyr.co.in",
+    "https://www.igyr.co.in",
+    "https://igyr-india-get-your-result.onrender.com",
+    "http://127.0.0.1:5005",
+    "http://localhost:5005",
+    "http://127.0.0.1:5500"
+]}})
 
 # Connect to MongoDB
 MONGO_URI = os.environ.get("MONGO_URI", "mongodb+srv://auradispatch2026_db_user:611LdmEjTS7WeqKW@cluster0.z9xcllt.mongodb.net/?appName=Cluster0")
@@ -111,9 +120,9 @@ def send_push_notification_to_all(title, body, url="/search-result.html"):
         failure_count = 0
         invalid_tokens = []
 
-        full_url = url if str(url).startswith("http") else f"https://igyr-india-get-your-result.onrender.com{url}"
-        icon_url = "https://igyr-india-get-your-result.onrender.com/favicon-192x192.png"
-        badge_url = "https://igyr-india-get-your-result.onrender.com/favicon-96x96.png"
+        full_url = url if str(url).startswith("http") else f"{PUBLIC_SITE_URL}{url}"
+        icon_url = f"{PUBLIC_SITE_URL}/favicon-192x192.png"
+        badge_url = f"{PUBLIC_SITE_URL}/favicon-96x96.png"
 
         chunk_size = 500
         for i in range(0, len(tokens), chunk_size):
@@ -323,7 +332,7 @@ For privacy queries or data correction requests, contact the IGYR Secretariat:
 Last Updated: October 2026
 
 1. Acceptance of Terms
-By accessing or using India Get Your Result (https://igyr-india-get-your-result.onrender.com/), educational institutions, administrators, students, and parents agree to be bound by these Terms and Conditions.
+By accessing or using India Get Your Result ({PUBLIC_SITE_URL}/), educational institutions, administrators, students, and parents agree to be bound by these Terms and Conditions.
 
 2. Purpose of the Platform
 IGYR provides a digital infrastructure allowing registered schools, colleges, and coaching institutions across India to digitally publish, archive, and verify examination results, tabulation registers, and student credentials.
@@ -407,6 +416,18 @@ def index():
     try:
         with open(file_path, 'r', encoding='utf-8') as f:
             content = f.read()
+
+        # Inject extra Google Search Console verification tokens from env if provided
+        extra_gsc = os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()
+        if extra_gsc:
+            extra_tags = []
+            for tok in [t.strip() for t in extra_gsc.split(',') if t.strip()]:
+                if tok not in content:
+                    safe_tok = html_lib.escape(tok, quote=True)
+                    extra_tags.append(f'    <meta name="google-site-verification" content="{safe_tok}" />')
+            if extra_tags:
+                content = content.replace('<head>', '<head>\n' + '\n'.join(extra_tags), 1)
+
         settings_doc = settings_col.find_one({"id": "system_settings"}, {'_id': 0})
         policy_text = (settings_doc.get('privacyPolicy') if settings_doc else None)
         if policy_text:
@@ -420,6 +441,24 @@ def index():
         return res
     except Exception:
         return send_from_directory(folder, 'index.html')
+
+@app.route('/google<token>.html')
+def google_html_verification(token):
+    """Serves Google Search Console HTML file verification via static file or GOOGLE_VERIFICATION_FILE env var."""
+    if not re.fullmatch(r'[a-zA-Z0-9_-]+', token):
+        return make_response("Not Found", 404)
+    filename = f"google{token}.html"
+    folder = get_asset_folder(filename)
+    file_path = os.path.join(folder, filename)
+    if os.path.isfile(file_path):
+        return send_from_directory(folder, filename, mimetype='text/html')
+
+    env_files = [v.strip() for v in os.environ.get("GOOGLE_VERIFICATION_FILE", "").split(",") if v.strip()]
+    if filename in env_files or token in env_files:
+        res = make_response(f"google-site-verification: {filename}", 200)
+        res.headers['Content-Type'] = 'text/html; charset=utf-8'
+        return res
+    return make_response("Not Found", 404)
 
 @app.route('/favicon.ico')
 def favicon():
@@ -1266,7 +1305,7 @@ def build_whatsapp_automated_response(incoming_text, sender_name="User"):
                     f"🔐 *Verification VID:* {vid}\n"
                     f"{score_summary}\n"
                     f"🌐 *View & Download Official Digital Marksheet:*\n"
-                    f"https://igyr-india-get-your-result.onrender.com/search-result.html\n\n"
+                    f"{PUBLIC_SITE_URL}/search-result.html\n\n"
                     f"_India Get Your Result (IGYR) - National Education Secretariat_"
                 )
             else:
@@ -1279,7 +1318,7 @@ def build_whatsapp_automated_response(incoming_text, sender_name="User"):
                     f"📊 *Current Status:* ⏳ *UNDER COMPILATION / DRAFT*\n\n"
                     f"Your affiliated institution has uploaded examination records and is conducting final verification. Your marksheet will be published online as soon as approved.\n\n"
                     f"👉 Check back on the portal anytime:\n"
-                    f"https://igyr-india-get-your-result.onrender.com/search-result.html"
+                    f"{PUBLIC_SITE_URL}/search-result.html"
                 )
         else:
             return (
@@ -1289,7 +1328,7 @@ def build_whatsapp_automated_response(incoming_text, sender_name="User"):
                 f"1. Please verify your Roll Number or Registration No.\n"
                 f"2. Confirm that your affiliated school/college has published this exam.\n\n"
                 f"👉 Search directly on the official portal:\n"
-                f"https://igyr-india-get-your-result.onrender.com/search-result.html\n\n"
+                f"{PUBLIC_SITE_URL}/search-result.html\n\n"
                 f"Send *HELP* to connect with support."
             )
 
@@ -1305,13 +1344,13 @@ def build_whatsapp_automated_response(incoming_text, sender_name="User"):
                 f"📢 *Latest IGYR Official Announcements* 📢\n\n"
                 f"{n_text.strip()}\n\n"
                 f"🌐 *View All Portal Notices:*\n"
-                f"https://igyr-india-get-your-result.onrender.com/#notices"
+                f"{PUBLIC_SITE_URL}/#notices"
             )
         else:
             return (
                 f"📢 *IGYR Notices*\n\n"
                 f"No active urgent alerts at this moment.\n"
-                f"Visit the portal: https://igyr-india-get-your-result.onrender.com/#notices"
+                f"Visit the portal: {PUBLIC_SITE_URL}/#notices"
             )
 
     # 3. Help, Support & Contact Query
@@ -1328,7 +1367,7 @@ def build_whatsapp_automated_response(incoming_text, sender_name="User"):
             f"📧 *Official Email:* {email}\n"
             f"🕒 *Working Hours:* {hours}\n"
             f"📍 *Secretariat:* {address}\n\n"
-            f"🌐 *Help Center:* https://igyr-india-get-your-result.onrender.com/about.html#contact"
+            f"🌐 *Help Center:* {PUBLIC_SITE_URL}/about.html#contact"
         )
 
     # 4. Schemes & Pricing Query
@@ -1340,7 +1379,7 @@ def build_whatsapp_automated_response(incoming_text, sender_name="User"):
             f"2️⃣ *Tabulation-Wise Rate Scheme:* ₹8 per student\n"
             f"3️⃣ *Premium Digital & Verification Scheme:* ₹10 per student\n\n"
             f"📝 *Submit Institution Application Online:*\n"
-            f"https://igyr-india-get-your-result.onrender.com/schemes.html"
+            f"{PUBLIC_SITE_URL}/schemes.html"
         )
 
     # 5. Default Greeting & Menu
@@ -1353,7 +1392,7 @@ def build_whatsapp_automated_response(incoming_text, sender_name="User"):
         f"• *NOTICE* — View latest portal announcements & exam circulars\n"
         f"• *HELP* — Connect with official student grievance helpline\n"
         f"• *SCHEMES* — Review institutional tabulation plans & rates\n\n"
-        f"🌐 *Visit Official Portal:* https://igyr-india-get-your-result.onrender.com/"
+        f"🌐 *Visit Official Portal:* {PUBLIC_SITE_URL}/"
     )
 
 
@@ -1469,7 +1508,7 @@ def get_admin_whatsapp_config():
 
     return jsonify({
         "success": True,
-        "webhook_url": "https://igyr-india-get-your-result.onrender.com/api/whatsapp/webhook",
+        "webhook_url": f"{PUBLIC_SITE_URL}/api/whatsapp/webhook",
         "verify_token": cfg.get("verify_token"),
         "phone_number_id": cfg.get("phone_number_id"),
         "is_token_set": bool(raw_token),

@@ -1,4 +1,5 @@
 User-agent: *
+Allow: /
 Disallow: /admin-
 Disallow: /institute-dashboard
 Disallow: /institute-upload
@@ -7,4 +8,4 @@ Disallow: /institute-drafts
 Disallow: /institute-settings
 Disallow: /api/
 
-Sitemap: https://igyr-india-get-your-result.onrender.com/sitemap.xml
+Sitemap: https://igyr.co.in/sitemap.xml

@@ -4,14 +4,32 @@ from pymongo import MongoClient
 import os
 import html as html_lib
 from datetime import datetime
+import json
+import urllib.request
+import urllib.error
+import urllib.parse
+import re
+
+PUBLIC_SITE_URL = os.environ.get("PUBLIC_SITE_URL", "https://igyr.co.in").rstrip('/')
 
 app = Flask(__name__, static_folder='.', static_url_path='')
-CORS(app, resources={r"/api/*": {"origins": ["https://igyr-india-get-your-result.onrender.com", "http://127.0.0.1:5005", "http://localhost:5005", "http://127.0.0.1:5500"]}})
+CORS(app, resources={r"/api/*": {"origins": [
+    "https://igyr.co.in",
+    "https://www.igyr.co.in",
+    "https://igyr-india-get-your-result.onrender.com",
+    "http://127.0.0.1:5005",
+    "http://localhost:5005",
+    "http://127.0.0.1:5500"
+]}})
 
 # Connect to MongoDB
 MONGO_URI = os.environ.get("MONGO_URI", "mongodb+srv://auradispatch2026_db_user:611LdmEjTS7WeqKW@cluster0.z9xcllt.mongodb.net/?appName=Cluster0")
 client = MongoClient(MONGO_URI)
 db = client['igyr_database']
+
+# Initialize Maintenance & Security Guard (controlled remotely by SOC server)
+from maintenance_guard import init_maintenance_guard
+init_maintenance_guard(app, db)
 
 # Collections
 institutes_col = db['institutes']
@@ -23,6 +41,17 @@ applications_col = db['applications']
 settings_col = db['settings']
 fcm_tokens_col = db['fcm_tokens']
 banner_col = db['banner']
+whatsapp_config_col = db['whatsapp_config']
+whatsapp_logs_col = db['whatsapp_logs']
+
+# Automatic database self-healing for published results
+try:
+    results_col.update_many(
+        {"hideNotice": True, "status": "DRAFT"},
+        {"$set": {"status": "PUBLISHED"}}
+    )
+except Exception:
+    pass
 
 # Initialize Firebase Admin SDK for FCM Web Push
 import json
@@ -34,6 +63,7 @@ try:
         fb_creds_env = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON")
         app_dir = os.path.dirname(os.path.abspath(__file__))
         sa_candidates = [
+            "/etc/secrets/firebase-service-account.json",
             os.path.join(app_dir, "firebase-service-account.json"),
             os.path.join(app_dir, "..", "firebase-service-account.json"),
             os.path.join(app_dir, "india-get-your-result", "firebase-service-account.json"),
@@ -41,14 +71,35 @@ try:
         ]
         sa_file = next((f for f in sa_candidates if os.path.isfile(f)), None)
 
+        cred_dict = None
         if fb_creds_env:
-            cred = credentials.Certificate(json.loads(fb_creds_env))
+            raw_val = fb_creds_env.strip()
+            if not raw_val.startswith('{'):
+                try:
+                    import base64
+                    raw_val = base64.b64decode(raw_val).decode('utf-8')
+                except Exception:
+                    pass
+            try:
+                cred_dict = json.loads(raw_val)
+            except Exception as parse_err:
+                print("⚠️ Error parsing FIREBASE_SERVICE_ACCOUNT_JSON:", parse_err)
+
+        if not cred_dict and sa_file:
+            try:
+                with open(sa_file, 'r', encoding='utf-8') as f:
+                    cred_dict = json.load(f)
+            except Exception as file_err:
+                print(f"⚠️ Error reading {sa_file}:", file_err)
+
+        if cred_dict and isinstance(cred_dict, dict):
+            if "private_key" in cred_dict and isinstance(cred_dict["private_key"], str):
+                pk = cred_dict["private_key"]
+                if "\\n" in pk:
+                    cred_dict["private_key"] = pk.replace("\\n", "\n")
+            cred = credentials.Certificate(cred_dict)
             firebase_admin.initialize_app(cred)
-            print("✅ Firebase Admin SDK initialized from environment variable.")
-        elif sa_file:
-            cred = credentials.Certificate(sa_file)
-            firebase_admin.initialize_app(cred)
-            print(f"✅ Firebase Admin SDK initialized from file: {sa_file}")
+            print("✅ Firebase Admin SDK initialized successfully.")
         else:
             print("⚠️ Firebase Admin credentials not found. Provide FIREBASE_SERVICE_ACCOUNT_JSON or firebase-service-account.json.")
 except Exception as fb_init_err:
@@ -69,9 +120,9 @@ def send_push_notification_to_all(title, body, url="/search-result.html"):
         failure_count = 0
         invalid_tokens = []
 
-        full_url = url if str(url).startswith("http") else f"https://igyr-india-get-your-result.onrender.com{url}"
-        icon_url = "https://igyr-india-get-your-result.onrender.com/favicon-192x192.png"
-        badge_url = "https://igyr-india-get-your-result.onrender.com/favicon-96x96.png"
+        full_url = url if str(url).startswith("http") else f"{PUBLIC_SITE_URL}{url}"
+        icon_url = f"{PUBLIC_SITE_URL}/favicon-192x192.png"
+        badge_url = f"{PUBLIC_SITE_URL}/favicon-96x96.png"
 
         chunk_size = 500
         for i in range(0, len(tokens), chunk_size):
@@ -281,7 +332,7 @@ For privacy queries or data correction requests, contact the IGYR Secretariat:
 Last Updated: October 2026
 
 1. Acceptance of Terms
-By accessing or using India Get Your Result (https://igyr-india-get-your-result.onrender.com/), educational institutions, administrators, students, and parents agree to be bound by these Terms and Conditions.
+By accessing or using India Get Your Result ({PUBLIC_SITE_URL}/), educational institutions, administrators, students, and parents agree to be bound by these Terms and Conditions.
 
 2. Purpose of the Platform
 IGYR provides a digital infrastructure allowing registered schools, colleges, and coaching institutions across India to digitally publish, archive, and verify examination results, tabulation registers, and student credentials.
@@ -365,6 +416,18 @@ def index():
     try:
         with open(file_path, 'r', encoding='utf-8') as f:
             content = f.read()
+
+        # Inject extra Google Search Console verification tokens from env if provided
+        extra_gsc = os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()
+        if extra_gsc:
+            extra_tags = []
+            for tok in [t.strip() for t in extra_gsc.split(',') if t.strip()]:
+                if tok not in content:
+                    safe_tok = html_lib.escape(tok, quote=True)
+                    extra_tags.append(f'    <meta name="google-site-verification" content="{safe_tok}" />')
+            if extra_tags:
+                content = content.replace('<head>', '<head>\n' + '\n'.join(extra_tags), 1)
+
         settings_doc = settings_col.find_one({"id": "system_settings"}, {'_id': 0})
         policy_text = (settings_doc.get('privacyPolicy') if settings_doc else None)
         if policy_text:
@@ -378,6 +441,24 @@ def index():
         return res
     except Exception:
         return send_from_directory(folder, 'index.html')
+
+@app.route('/google<token>.html')
+def google_html_verification(token):
+    """Serves Google Search Console HTML file verification via static file or GOOGLE_VERIFICATION_FILE env var."""
+    if not re.fullmatch(r'[a-zA-Z0-9_-]+', token):
+        return make_response("Not Found", 404)
+    filename = f"google{token}.html"
+    folder = get_asset_folder(filename)
+    file_path = os.path.join(folder, filename)
+    if os.path.isfile(file_path):
+        return send_from_directory(folder, filename, mimetype='text/html')
+
+    env_files = [v.strip() for v in os.environ.get("GOOGLE_VERIFICATION_FILE", "").split(",") if v.strip()]
+    if filename in env_files or token in env_files:
+        res = make_response(f"google-site-verification: {filename}", 200)
+        res.headers['Content-Type'] = 'text/html; charset=utf-8'
+        return res
+    return make_response("Not Found", 404)
 
 @app.route('/favicon.ico')
 def favicon():
@@ -563,13 +644,83 @@ def institute_login_removed():
 
 
 
+@app.route('/admin-login.html')
+@app.route('/admin-login')
+@app.route('/admin-dashboard.html')
+@app.route('/admin-dashboard')
+@app.route('/admin')
+@app.route('/admin/')
+@app.route('/admin-applications.html')
+@app.route('/admin-broadcast.html')
+@app.route('/admin-institutes.html')
+@app.route('/admin-schemes.html')
+@app.route('/admin-settings.html')
+@app.route('/admin-login-institute.html')
+def block_admin_on_public_portal():
+    admin_panel_url = os.environ.get("ADMIN_PANEL_URL", "").rstrip('/')
+    if admin_panel_url:
+        target = f"{admin_panel_url}{request.path}"
+        return redirect(target, code=302)
+
+    html_404 = """<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>404 Not Found - IGYR</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #070d1a; color: #f8fafc; text-align: center; padding: 100px 20px; margin: 0; }
+        .box { max-width: 480px; margin: 0 auto; background: #0f172a; padding: 40px 30px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.08); box-shadow: 0 20px 40px rgba(0,0,0,0.4); }
+        h1 { font-size: 54px; margin: 0 0 10px; color: #38bdf8; font-weight: 900; }
+        h2 { font-size: 20px; margin: 0 0 15px; color: #ffffff; font-weight: 700; }
+        p { color: #94a3b8; font-size: 14px; line-height: 1.6; margin-bottom: 28px; }
+        a { display: inline-block; background: #0284c7; color: white; text-decoration: none; padding: 12px 26px; border-radius: 8px; font-weight: 700; font-size: 14px; transition: background 0.2s; }
+        a:hover { background: #0369a1; }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <h1>404</h1>
+        <h2>Administrative Node Restricted</h2>
+        <p>The Administrative Operations Deck operates on a dedicated private node and is not accessible from the public citizen platform.</p>
+        <a href="/">← Return to Public Homepage</a>
+    </div>
+</body>
+</html>"""
+    return make_response(html_404, 404)
+
+
 @app.route('/api/auth/admin', methods=['POST'])
 def admin_login():
+    # Enforce SOC Master Security Control for Super Admin Login
+    try:
+        ctrl = soc_control_col.find_one({"id": "system_state"})
+        if ctrl and ctrl.get("admin_login_enabled") is False:
+            return jsonify({
+                "success": False,
+                "locked_by_soc": True,
+                "message": "Super Admin Login is currently LOCKED by Security Operations Centre (SOC). Access restricted."
+            }), 403
+    except Exception:
+        pass
+
     data = request.json
     # The secure password is ONLY stored here on the server
     if data and data.get('username') == 'admin' and data.get('password') == 'cutiee':
         return jsonify({"success": True, "token": "igyr_super_secret_auth_token_8829"}), 200
     return jsonify({"success": False, "message": "Invalid credentials"}), 401
+
+@app.route('/api/admin/login-status', methods=['GET'])
+def get_admin_login_status():
+    enabled = True
+    try:
+        ctrl = soc_control_col.find_one({"id": "system_state"})
+        if ctrl and ctrl.get("admin_login_enabled") is False:
+            enabled = False
+    except Exception:
+        pass
+    return jsonify({"success": True, "admin_login_enabled": enabled}), 200
 
 @app.route('/api/auth/institute', methods=['POST'])
 def institute_login():
@@ -583,7 +734,7 @@ def institute_login():
 
 _sync_cache = None
 _sync_cache_time = 0
-CACHE_TTL = 15  # Serve from in-memory cache for up to 15s (1,000x faster, prevents server hanging)
+CACHE_TTL = 1  # 1s TTL ensures instant reflection of deletions and additions from Admin Panel
 
 def invalidate_sync_cache():
     global _sync_cache
@@ -595,9 +746,13 @@ def sync_data():
     global _sync_cache, _sync_cache_time
     now = time.time()
     
-    # Return in-memory cache if fresh (instant 1ms response, 0 DB roundtrips)
+    # Return in-memory cache if fresh (<1s)
     if _sync_cache is not None and (now - _sync_cache_time) < CACHE_TTL:
-        return jsonify(_sync_cache)
+        resp = make_response(jsonify(_sync_cache))
+        resp.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate, max-age=0'
+        resp.headers['Pragma'] = 'no-cache'
+        resp.headers['Expires'] = '0'
+        return resp
 
     try:
         institutes = list(institutes_col.find({}, {'_id': 0}))
@@ -648,10 +803,16 @@ def sync_data():
             "banner": banner_doc
         }
         _sync_cache_time = now
-        return jsonify(_sync_cache)
+        resp = make_response(jsonify(_sync_cache))
+        resp.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate, max-age=0'
+        resp.headers['Pragma'] = 'no-cache'
+        resp.headers['Expires'] = '0'
+        return resp
     except Exception as e:
         if _sync_cache is not None:
-            return jsonify(_sync_cache)
+            resp = make_response(jsonify(_sync_cache))
+            resp.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate, max-age=0'
+            return resp
         return jsonify({"error": str(e)}), 500
 
 
@@ -707,6 +868,66 @@ def save_results():
             print("Auto push notification failed:", push_err)
     invalidate_sync_cache()
     return jsonify({"status": "success"})
+
+@app.route('/api/admin/dismiss-auto-notice', methods=['POST'])
+def dismiss_auto_notice():
+    if not verify_token(): return jsonify({"error": "Unauthorized"}), 401
+    data = request.json or {}
+    inst_id = (data.get('instId') or "").strip()
+    exam = (data.get('exam') or "").strip()
+    if not inst_id or not exam:
+        return jsonify({"error": "Missing instId or exam"}), 400
+    
+    # Safely flag hideNotice: True and GUARANTEE status remains PUBLISHED without wiping or deleting any records
+    results_col.update_many(
+        {"instId": inst_id, "exam": exam},
+        {"$set": {"hideNotice": True, "status": "PUBLISHED"}}
+    )
+    invalidate_sync_cache()
+    return jsonify({
+        "success": True,
+        "message": f"Notice for '{exam}' removed from public ticker. Results remain securely published."
+    }), 200
+
+@app.route('/api/admin/restore-auto-notice', methods=['POST'])
+def restore_auto_notice():
+    if not verify_token(): return jsonify({"error": "Unauthorized"}), 401
+    data = request.json or {}
+    inst_id = (data.get('instId') or "").strip()
+    exam = (data.get('exam') or "").strip()
+    if not inst_id or not exam:
+        return jsonify({"error": "Missing instId or exam"}), 400
+    
+    results_col.update_many(
+        {"instId": inst_id, "exam": exam},
+        {"$set": {"hideNotice": False, "status": "PUBLISHED"}}
+    )
+    invalidate_sync_cache()
+    return jsonify({
+        "success": True,
+        "message": f"Notice for '{exam}' restored to public ticker."
+    }), 200
+
+@app.route('/api/verify-vid/<path:vid>', methods=['GET'])
+def verify_vid(vid):
+    clean_vid = (vid or "").strip()
+    if not clean_vid:
+        return jsonify({"success": False, "message": "Verification ID is required"}), 400
+    try:
+        doc = results_col.find_one({
+            "$or": [
+                {"vid": {"$regex": f"^{re.escape(clean_vid)}$", "$options": "i"}},
+                {"roll": {"$regex": f"^{re.escape(clean_vid)}$", "$options": "i"}},
+                {"reg": {"$regex": f"^{re.escape(clean_vid)}$", "$options": "i"}}
+            ]
+        }, {"_id": 0})
+        if doc:
+            inst_id = doc.get("instId")
+            inst = institutes_col.find_one({"id": inst_id}, {"_id": 0}) if inst_id else None
+            return jsonify({"success": True, "result": doc, "institute": inst}), 200
+        return jsonify({"success": False, "message": f"No marksheet found matching '{clean_vid}'"}), 404
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
 
 @app.route('/api/notices', methods=['POST'])
 def save_notices():
@@ -932,6 +1153,439 @@ def admin_broadcast_notification():
 
     res = send_push_notification_to_all(title=title, body=body, url=url)
     return jsonify(res), (200 if res.get('success') else 500)
+
+
+# =========================================================
+# WHATSAPP BUSINESS CLOUD API WEBHOOK & AUTOMATION ENGINE
+# =========================================================
+WHATSAPP_DEFAULT_VERIFY_TOKEN = os.environ.get("WHATSAPP_VERIFY_TOKEN", "igyr_whatsapp_webhook_2026")
+
+def get_whatsapp_config():
+    cfg = {
+        "verify_token": os.environ.get("WHATSAPP_VERIFY_TOKEN", WHATSAPP_DEFAULT_VERIFY_TOKEN),
+        "token": os.environ.get("WHATSAPP_TOKEN") or os.environ.get("WHATSAPP_ACCESS_TOKEN", ""),
+        "phone_number_id": os.environ.get("WHATSAPP_PHONE_NUMBER_ID", ""),
+        "auto_reply_enabled": True
+    }
+    try:
+        saved = whatsapp_config_col.find_one({"id": "whatsapp_config"}, {"_id": 0})
+        if saved:
+            if saved.get("verify_token"):
+                cfg["verify_token"] = saved["verify_token"]
+            if saved.get("token"):
+                cfg["token"] = saved["token"]
+            if saved.get("phone_number_id"):
+                cfg["phone_number_id"] = saved["phone_number_id"]
+            if "auto_reply_enabled" in saved:
+                cfg["auto_reply_enabled"] = bool(saved["auto_reply_enabled"])
+    except Exception as e:
+        print("Error fetching WhatsApp config:", e)
+    return cfg
+
+def send_whatsapp_message(to_phone, message_text, token=None, phone_number_id=None):
+    cfg = get_whatsapp_config()
+    token = token or cfg.get('token')
+    phone_number_id = phone_number_id or cfg.get('phone_number_id')
+
+    if not token or not phone_number_id:
+        return {
+            "success": False,
+            "error": "WhatsApp Access Token or Phone Number ID not configured."
+        }
+
+    # Clean phone number (keep digits only)
+    clean_phone = "".join(filter(str.isdigit, str(to_phone or "")))
+    if len(clean_phone) == 10:
+        clean_phone = "91" + clean_phone
+
+    if not clean_phone:
+        return {"success": False, "error": "Invalid recipient phone number."}
+
+    url = f"https://graph.facebook.com/v20.0/{phone_number_id}/messages"
+    payload = {
+        "messaging_product": "whatsapp",
+        "recipient_type": "individual",
+        "to": clean_phone,
+        "type": "text",
+        "text": {
+            "preview_url": True,
+            "body": message_text
+        }
+    }
+    data = json.dumps(payload).encode('utf-8')
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json"
+        }
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            resp_data = json.loads(resp.read().decode('utf-8'))
+            return {"success": True, "data": resp_data}
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode('utf-8')
+        print(f"WhatsApp Cloud API Error ({e.code}): {err_body}")
+        try:
+            parsed_err = json.loads(err_body)
+            msg = parsed_err.get('error', {}).get('message', err_body)
+        except Exception:
+            msg = err_body
+        return {"success": False, "error": msg, "code": e.code}
+    except Exception as e:
+        print("WhatsApp dispatch exception:", e)
+        return {"success": False, "error": str(e)}
+
+def build_whatsapp_automated_response(incoming_text, sender_name="User"):
+    raw = (incoming_text or "").strip()
+    text = raw.lower()
+
+    # 1. Result Query (e.g. "RESULT 101", "Roll 101", "101", "IGYR001")
+    words = raw.split()
+    query_val = None
+    if len(words) >= 2 and words[0].lower() in ["result", "roll", "reg", "vid"]:
+        query_val = words[1].strip()
+    elif len(words) == 1 and (words[0].isdigit() or (words[0].isalnum() and len(words[0]) >= 4 and any(c.isdigit() for c in words[0]))):
+        # Ignore common non-roll keywords
+        if words[0].lower() not in ["help", "info", "menu", "start", "schemes", "scheme", "about"]:
+            query_val = words[0].strip()
+
+    if query_val:
+        regex_query = {"$regex": f"^{query_val}$", "$options": "i"}
+        res = results_col.find_one({
+            "$or": [
+                {"roll": regex_query},
+                {"reg": regex_query},
+                {"vid": regex_query}
+            ]
+        })
+
+        if res:
+            name = res.get('name', 'N/A')
+            roll = res.get('roll', 'N/A')
+            reg = res.get('reg', 'N/A')
+            exam = res.get('exam', 'N/A')
+            date = res.get('date', 'Recently')
+            vid = res.get('vid', 'IGYR-VERIFIED')
+            status = res.get('status', 'PUBLISHED')
+
+            inst = institutes_col.find_one({"id": res.get('instId')})
+            inst_name = inst.get('name', 'Affiliated Institution') if inst else 'Affiliated Institution'
+
+            if status == 'PUBLISHED':
+                marks_list = res.get('marks', [])
+                marks_text = ""
+                total_obt = 0
+                total_max = 0
+                if isinstance(marks_list, list) and marks_list:
+                    for m in marks_list[:6]:
+                        sub = m.get('sub', 'Subject')
+                        obt = m.get('obt', 0)
+                        mx = m.get('max', 100)
+                        try:
+                            total_obt += float(obt)
+                            total_max += float(mx)
+                        except Exception:
+                            pass
+                        marks_text += f"• {sub}: {obt}/{mx}\n"
+
+                score_summary = f"\n*Marks Breakdown:*\n{marks_text}*Total:* {int(total_obt)}/{int(total_max)}\n" if marks_text else ""
+
+                return (
+                    f"🎯 *IGYR Official Examination Result* 🎯\n\n"
+                    f"👤 *Candidate Name:* {name}\n"
+                    f"📝 *Roll Number:* {roll}\n"
+                    f"🎫 *Registration No:* {reg}\n"
+                    f"🏫 *Institution:* {inst_name}\n"
+                    f"📋 *Examination:* {exam}\n"
+                    f"📅 *Declared Date:* {date}\n"
+                    f"📊 *Result Status:* ✅ *PUBLISHED*\n"
+                    f"🔐 *Verification VID:* {vid}\n"
+                    f"{score_summary}\n"
+                    f"🌐 *View & Download Official Digital Marksheet:*\n"
+                    f"{PUBLIC_SITE_URL}/search-result.html\n\n"
+                    f"_India Get Your Result (IGYR) - National Education Secretariat_"
+                )
+            else:
+                return (
+                    f"⏳ *Examination Result Under Verification* ⏳\n\n"
+                    f"👤 *Candidate Name:* {name}\n"
+                    f"📝 *Roll Number:* {roll}\n"
+                    f"🏫 *Institution:* {inst_name}\n"
+                    f"📋 *Examination:* {exam}\n"
+                    f"📊 *Current Status:* ⏳ *UNDER COMPILATION / DRAFT*\n\n"
+                    f"Your affiliated institution has uploaded examination records and is conducting final verification. Your marksheet will be published online as soon as approved.\n\n"
+                    f"👉 Check back on the portal anytime:\n"
+                    f"{PUBLIC_SITE_URL}/search-result.html"
+                )
+        else:
+            return (
+                f"🔍 *Result Search Notice*\n\n"
+                f"No published result found matching: *{query_val}*.\n\n"
+                f"💡 *Helpful Tips:*\n"
+                f"1. Please verify your Roll Number or Registration No.\n"
+                f"2. Confirm that your affiliated school/college has published this exam.\n\n"
+                f"👉 Search directly on the official portal:\n"
+                f"{PUBLIC_SITE_URL}/search-result.html\n\n"
+                f"Send *HELP* to connect with support."
+            )
+
+    # 2. Notices & Announcements Query
+    if any(k in text for k in ["notice", "notices", "announcement", "announcements", "alert", "alerts", "news"]):
+        notices = list(notices_col.find({}, {'_id': 0}))
+        if notices:
+            n_text = ""
+            for idx, n in enumerate(notices[-3:], 1):
+                t_badge = "🔴 URGENT" if n.get('type') == 'urgent' else "🟠 WARNING" if n.get('type') == 'warning' else "🔵 INFO"
+                n_text += f"{idx}. [{t_badge}] {n.get('text', '')} ({n.get('date', 'Recent')})\n\n"
+            return (
+                f"📢 *Latest IGYR Official Announcements* 📢\n\n"
+                f"{n_text.strip()}\n\n"
+                f"🌐 *View All Portal Notices:*\n"
+                f"{PUBLIC_SITE_URL}/#notices"
+            )
+        else:
+            return (
+                f"📢 *IGYR Notices*\n\n"
+                f"No active urgent alerts at this moment.\n"
+                f"Visit the portal: {PUBLIC_SITE_URL}/#notices"
+            )
+
+    # 3. Help, Support & Contact Query
+    if any(k in text for k in ["help", "support", "contact", "phone", "email", "helpline", "call", "address"]):
+        s = settings_col.find_one({"id": "system_settings"}) or {}
+        email = s.get('supportEmail', 'indiagetyourresult@gmail.com')
+        phone = s.get('helplinePhone', '+91 6371132482')
+        hours = s.get('supportHours', 'Mon - Sat: 3:00 PM - 10:00 PM IST')
+        address = s.get('officeAddress', 'IGYR National Education Secretariat, Central IT Complex, New Delhi - 110001, India')
+        return (
+            f"📞 *IGYR Official Support & Helpline* 📞\n\n"
+            f"Official assistance for students, parents, and institutions:\n\n"
+            f"☎️ *Helpline Phone:* {phone}\n"
+            f"📧 *Official Email:* {email}\n"
+            f"🕒 *Working Hours:* {hours}\n"
+            f"📍 *Secretariat:* {address}\n\n"
+            f"🌐 *Help Center:* {PUBLIC_SITE_URL}/about.html#contact"
+        )
+
+    # 4. Schemes & Pricing Query
+    if any(k in text for k in ["scheme", "schemes", "rate", "rates", "price", "pricing", "cost", "register"]):
+        return (
+            f"📑 *IGYR Examination Tabulation Schemes* 📑\n\n"
+            f"Digital tabulation and marksheet hosting solutions for educational institutions:\n\n"
+            f"1️⃣ *Normal Tabulation Scheme:* ₹6 per student\n"
+            f"2️⃣ *Tabulation-Wise Rate Scheme:* ₹8 per student\n"
+            f"3️⃣ *Premium Digital & Verification Scheme:* ₹10 per student\n\n"
+            f"📝 *Submit Institution Application Online:*\n"
+            f"{PUBLIC_SITE_URL}/schemes.html"
+        )
+
+    # 5. Default Greeting & Menu
+    first_name = (sender_name or "Student").split()[0]
+    return (
+        f"👋 *Namaste {first_name}! Welcome to India Get Your Result (IGYR)* 🇮🇳\n"
+        f"_India's trusted digital platform for educational examination results & marksheet verification._\n\n"
+        f"How can we assist you today? Please reply with a keyword:\n\n"
+        f"• *RESULT <Roll No>* — Check examination marksheet instantly (e.g. `RESULT 101`)\n"
+        f"• *NOTICE* — View latest portal announcements & exam circulars\n"
+        f"• *HELP* — Connect with official student grievance helpline\n"
+        f"• *SCHEMES* — Review institutional tabulation plans & rates\n\n"
+        f"🌐 *Visit Official Portal:* {PUBLIC_SITE_URL}/"
+    )
+
+
+# ---------------------------------------------------------
+# META WHATSAPP WEBHOOK ROUTES (GET for verification, POST for events)
+# ---------------------------------------------------------
+@app.route('/api/whatsapp/webhook', methods=['GET', 'POST'])
+@app.route('/api/whatsapp/webhook/', methods=['GET', 'POST'])
+def whatsapp_webhook():
+    if request.method == 'GET':
+        mode = request.args.get('hub.mode')
+        token = request.args.get('hub.verify_token')
+        challenge = request.args.get('hub.challenge')
+
+        cfg = get_whatsapp_config()
+        expected_token = cfg.get('verify_token') or WHATSAPP_DEFAULT_VERIFY_TOKEN
+
+        if mode == 'subscribe' and token == expected_token:
+            print(f"✅ Meta WhatsApp Webhook verified successfully! challenge={challenge}")
+            # Meta requires the challenge string back as plain text with 200 OK
+            return str(challenge), 200
+        else:
+            print(f"❌ Meta WhatsApp Webhook verification mismatch: received '{token}', expected '{expected_token}'")
+            return "Verification token mismatch", 403
+
+    # POST: Incoming Webhook Event from Meta
+    data = request.json or {}
+
+    try:
+        entries = data.get('entry', [])
+        for entry in entries:
+            changes = entry.get('changes', [])
+            for change in changes:
+                value = change.get('value', {})
+                messages = value.get('messages', [])
+                contacts = value.get('contacts', [])
+                contact_name = "User"
+                if contacts and isinstance(contacts, list):
+                    contact_name = contacts[0].get('profile', {}).get('name', 'User')
+
+                for msg in messages:
+                    from_phone = msg.get('from')
+                    msg_type = msg.get('type')
+                    msg_id = msg.get('id')
+                    body_text = ""
+                    if msg_type == 'text':
+                        body_text = msg.get('text', {}).get('body', '')
+                    elif msg_type == 'button':
+                        body_text = msg.get('button', {}).get('text', '')
+                    elif msg_type == 'interactive':
+                        interactive = msg.get('interactive', {})
+                        body_text = (
+                            interactive.get('button_reply', {}).get('title') or
+                            interactive.get('list_reply', {}).get('title') or ""
+                        )
+
+                    if from_phone and body_text:
+                        print(f"📩 Incoming WhatsApp from {from_phone} ({contact_name}): {body_text}")
+
+                        # Generate Automated Response
+                        reply_text = build_whatsapp_automated_response(body_text, sender_name=contact_name)
+
+                        log_entry = {
+                            "from": from_phone,
+                            "sender_name": contact_name,
+                            "incoming_message": body_text,
+                            "reply_message": reply_text,
+                            "message_id": msg_id,
+                            "timestamp": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC"),
+                            "epoch": int(datetime.utcnow().timestamp())
+                        }
+
+                        cfg = get_whatsapp_config()
+                        if cfg.get("auto_reply_enabled", True) and cfg.get("token") and cfg.get("phone_number_id"):
+                            dispatch_res = send_whatsapp_message(from_phone, reply_text)
+                            log_entry["dispatch_status"] = "SENT" if dispatch_res.get("success") else "FAILED"
+                            log_entry["dispatch_error"] = dispatch_res.get("error")
+                        else:
+                            log_entry["dispatch_status"] = "SIMULATED_NO_META_TOKEN"
+
+                        try:
+                            whatsapp_logs_col.insert_one(log_entry)
+                        except Exception as log_err:
+                            print("Error logging WhatsApp message:", log_err)
+
+    except Exception as parse_err:
+        print("Error processing WhatsApp webhook payload:", parse_err)
+
+    # Meta requires a 200 OK response immediately
+    return jsonify({"status": "EVENT_RECEIVED"}), 200
+
+
+# ---------------------------------------------------------
+# ADMIN WHATSAPP AUTOMATION MANAGEMENT APIS
+# ---------------------------------------------------------
+@app.route('/api/admin/whatsapp/config', methods=['GET'])
+def get_admin_whatsapp_config():
+    if not verify_token():
+        return jsonify({"error": "Unauthorized"}), 401
+
+    cfg = get_whatsapp_config()
+    # Mask token for security
+    raw_token = cfg.get("token") or ""
+    masked_token = (raw_token[:6] + "..." + raw_token[-4:]) if len(raw_token) > 12 else ("Configured" if raw_token else "")
+
+    # Get recent 20 message logs
+    recent_logs = []
+    try:
+        logs = list(whatsapp_logs_col.find({}, {"_id": 0}).sort("epoch", -1).limit(20))
+        recent_logs = logs
+    except Exception:
+        pass
+
+    return jsonify({
+        "success": True,
+        "webhook_url": f"{PUBLIC_SITE_URL}/api/whatsapp/webhook",
+        "verify_token": cfg.get("verify_token"),
+        "phone_number_id": cfg.get("phone_number_id"),
+        "is_token_set": bool(raw_token),
+        "masked_token": masked_token,
+        "auto_reply_enabled": cfg.get("auto_reply_enabled", True),
+        "logs": recent_logs
+    })
+
+
+@app.route('/api/admin/whatsapp/config', methods=['POST'])
+def save_admin_whatsapp_config():
+    if not verify_token():
+        return jsonify({"error": "Unauthorized"}), 401
+
+    data = request.json or {}
+    verify_token = (data.get('verify_token') or "").strip() or WHATSAPP_DEFAULT_VERIFY_TOKEN
+    phone_number_id = (data.get('phone_number_id') or "").strip()
+    token = (data.get('token') or "").strip()
+    auto_reply_enabled = bool(data.get('auto_reply_enabled', True))
+
+    doc = {
+        "id": "whatsapp_config",
+        "verify_token": verify_token,
+        "phone_number_id": phone_number_id,
+        "auto_reply_enabled": auto_reply_enabled,
+        "updatedAt": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    }
+    # Only update token if provided (so admin doesn't wipe existing token on other edits)
+    if token:
+        doc["token"] = token
+    else:
+        existing = whatsapp_config_col.find_one({"id": "whatsapp_config"})
+        if existing and existing.get("token"):
+            doc["token"] = existing["token"]
+
+    whatsapp_config_col.update_one({"id": "whatsapp_config"}, {"$set": doc}, upsert=True)
+    return jsonify({"success": True, "message": "WhatsApp configuration updated successfully."})
+
+
+@app.route('/api/admin/whatsapp/test-send', methods=['POST'])
+def test_send_whatsapp():
+    if not verify_token():
+        return jsonify({"error": "Unauthorized"}), 401
+
+    data = request.json or {}
+    to_phone = (data.get('to_phone') or "").strip()
+    test_query = (data.get('query') or "HI").strip()
+
+    if not to_phone:
+        return jsonify({"success": False, "error": "Please provide a recipient phone number."}), 400
+
+    # Generate message through automation engine
+    automated_message = build_whatsapp_automated_response(test_query, sender_name="Admin Test")
+
+    # Attempt sending via Meta Cloud API
+    res = send_whatsapp_message(to_phone, automated_message)
+
+    # Log the test attempt
+    try:
+        whatsapp_logs_col.insert_one({
+            "from": to_phone,
+            "sender_name": "Admin Tester",
+            "incoming_message": f"[TEST SIMULATION] {test_query}",
+            "reply_message": automated_message,
+            "dispatch_status": "SENT" if res.get("success") else "FAILED",
+            "dispatch_error": res.get("error"),
+            "timestamp": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC"),
+            "epoch": int(datetime.utcnow().timestamp())
+        })
+    except Exception:
+        pass
+
+    return jsonify({
+        "success": res.get("success", False),
+        "message_preview": automated_message,
+        "dispatch_result": res
+    })
 
 
 if __name__ == '__main__':

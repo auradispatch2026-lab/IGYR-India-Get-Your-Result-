@@ -10,7 +10,7 @@
 
     <meta name="description" content="IGYR - India Get Your Result. A digital platform for educational institutions to publish and access examination results online.">
     <meta name="keywords" content="IGYR, India Get Your Result, online result, exam result, education results">
-    <link rel="canonical" href="https://igyr-india-get-your-result.onrender.com/">
+    <link rel="canonical" href="https://igyr.co.in/">
 
     <!-- Favicon & Touch Icons -->
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
@@ -26,10 +26,11 @@
 
     <!-- Open Graph Metadata -->
     <meta property="og:type" content="website">
+    <meta property="og:site_name" content="India Get Your Result (IGYR)">
     <meta property="og:title" content="IGYR - India Get Your Result">
     <meta property="og:description" content="A digital platform for educational institutions to publish and access examination results online.">
-    <meta property="og:url" content="https://igyr-india-get-your-result.onrender.com/">
-    <meta property="og:image" content="https://igyr-india-get-your-result.onrender.com/igyr-logo.jpg">
+    <meta property="og:url" content="https://igyr.co.in/">
+    <meta property="og:image" content="https://igyr.co.in/igyr-logo.jpg">
 
     <!-- Schema.org Structured Data: Organization & WebSite -->
     <script type="application/ld+json">
@@ -38,24 +39,24 @@
       "@graph": [
         {
           "@type": "Organization",
-          "@id": "https://igyr-india-get-your-result.onrender.com/#organization",
+          "@id": "https://igyr.co.in/#organization",
           "name": "India Get Your Result",
           "alternateName": "IGYR",
-          "url": "https://igyr-india-get-your-result.onrender.com/",
+          "url": "https://igyr.co.in/",
           "logo": {
             "@type": "ImageObject",
-            "url": "https://igyr-india-get-your-result.onrender.com/igyr-logo.jpg",
+            "url": "https://igyr.co.in/igyr-logo.jpg",
             "width": 1024,
             "height": 1024
           },
           "description": "A trusted digital platform for schools, colleges, coaching centres, and educational institutions across India to publish, manage, and verify examination results online.",
           "founder": {
             "@type": "Person",
-            "@id": "https://igyr-india-get-your-result.onrender.com/about.html#arnnav-panda",
+            "@id": "https://igyr.co.in/about.html#arnnav-panda",
             "name": "Arnnav Panda",
             "jobTitle": "Founder",
-            "url": "https://igyr-india-get-your-result.onrender.com/about.html",
-            "image": "https://igyr-india-get-your-result.onrender.com/founder-image.jpg",
+            "url": "https://igyr.co.in/about.html",
+            "image": "https://igyr.co.in/founder-image.jpg",
             "sameAs": [
               "https://www.linkedin.com/in/arnnav-panda-583a85324/"
             ]
@@ -63,12 +64,12 @@
         },
         {
           "@type": "WebSite",
-          "@id": "https://igyr-india-get-your-result.onrender.com/#website",
+          "@id": "https://igyr.co.in/#website",
           "name": "India Get Your Result",
           "alternateName": "IGYR",
-          "url": "https://igyr-india-get-your-result.onrender.com/",
+          "url": "https://igyr.co.in/",
           "publisher": {
-            "@id": "https://igyr-india-get-your-result.onrender.com/#organization"
+            "@id": "https://igyr.co.in/#organization"
           }
         }
       ]
@@ -1136,6 +1137,105 @@
             color: #f5b82e;
         }
 
+        /* =====================================================
+           VERTICAL NOTICE & ANNOUNCEMENT TICKER (DOWN TO UP)
+        ===================================================== */
+        .igyr-ticker-container {
+            position: relative;
+            overflow: hidden;
+            border-radius: 8px;
+        }
+        .igyr-ticker-container::before {
+            content: "";
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 20px;
+            background: linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0) 100%);
+            z-index: 3;
+            pointer-events: none;
+        }
+        .igyr-ticker-container::after {
+            content: "";
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 24px;
+            background: linear-gradient(0deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0) 100%);
+            z-index: 3;
+            pointer-events: none;
+        }
+        .igyr-vertical-ticker {
+            height: 360px;
+            max-height: 360px;
+            overflow-y: hidden;
+            position: relative;
+            scroll-behavior: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+        .igyr-vertical-ticker:hover,
+        .igyr-vertical-ticker:focus-within {
+            overflow-y: auto;
+        }
+        .igyr-vertical-ticker::-webkit-scrollbar {
+            width: 5px;
+        }
+        .igyr-vertical-ticker::-webkit-scrollbar-track {
+            background: #f1f5f9;
+            border-radius: 4px;
+        }
+        .igyr-vertical-ticker::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+        .igyr-vertical-ticker::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+
+        /* Red "NEW" Tag - 5-Day Freshness Badge */
+        .igyr-badge-new {
+            background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+            color: #ffffff !important;
+            font-size: 10px !important;
+            font-weight: 800 !important;
+            padding: 2px 7px !important;
+            border-radius: 4px !important;
+            letter-spacing: 0.6px !important;
+            text-transform: uppercase !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            gap: 4px !important;
+            box-shadow: 0 2px 6px rgba(239, 68, 68, 0.45) !important;
+            animation: igyrNewPulse 1.8s infinite ease-in-out;
+            vertical-align: middle;
+            flex-shrink: 0;
+            line-height: 1.3;
+        }
+        .igyr-badge-new .pulse-dot {
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            background: #ffffff;
+            display: inline-block;
+            animation: igyrNewDot 1s infinite alternate;
+        }
+        @keyframes igyrNewPulse {
+            0%, 100% {
+                transform: scale(1);
+                box-shadow: 0 2px 6px rgba(239, 68, 68, 0.45);
+            }
+            50% {
+                transform: scale(1.06);
+                box-shadow: 0 4px 12px rgba(239, 68, 68, 0.7);
+            }
+        }
+        @keyframes igyrNewDot {
+            0% { opacity: 0.3; }
+            100% { opacity: 1; }
+        }
+
     </style>
 </head>
 
@@ -1175,6 +1275,7 @@
             <a href="#home" class="active">Home</a>
             <a href="#about">About</a>
             <a href="search-result.html">Results</a>
+            <a href="verify-result.html">Verify Marksheet</a>
             <a href="schemes.html">Schemes</a>
             <button id="nav-notify-btn" class="igyr-notify-btn" onclick="window.subscribeToIgyrPush ? window.subscribeToIgyrPush() : null" style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:8px 14px; border-radius:8px; font-weight:700; cursor:pointer; font-size:13px; display:inline-flex; align-items:center; gap:6px;">
                 🔔 Get Alerts
@@ -1332,22 +1433,28 @@
         <div class="reveal" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(350px, 1fr)); gap: 40px;">
             
             <!-- Latest Notices (Results) -->
-            <div style="background: white; border-radius: 16px; box-shadow: 0 15px 35px rgba(7, 29, 73, 0.05); border-top: 5px solid var(--blue); overflow: hidden; padding: 30px;">
-                <h3 style="font-family: 'Poppins', sans-serif; font-size: 24px; color: var(--dark-blue); margin-bottom: 25px; border-bottom: 2px solid #f4f9ff; padding-bottom: 15px; display: flex; align-items: center; gap: 10px;">
-                    📄 Latest Notices
+            <div style="background: white; border-radius: 16px; box-shadow: 0 15px 35px rgba(7, 29, 73, 0.05); border-top: 5px solid var(--blue); overflow: hidden; padding: 28px 24px 22px; position: relative;">
+                <h3 style="font-family: 'Poppins', sans-serif; font-size: 22px; color: var(--dark-blue); margin-bottom: 20px; border-bottom: 2px solid #f4f9ff; padding-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+                    <span style="display: flex; align-items: center; gap: 8px;">📄 Latest Notices</span>
+                    <span style="font-size: 11px; font-weight: 600; color: #64748b; background: #f1f5f9; padding: 3px 10px; border-radius: 20px;">⏸ Hover to pause</span>
                 </h3>
-                <div id="notice-ticker" style="max-height: 350px; overflow-y: auto; padding-right: 15px;">
-                    <!-- Result Notices injected by JS -->
+                <div class="igyr-ticker-container">
+                    <div id="notice-ticker" class="igyr-vertical-ticker">
+                        <!-- Result Notices injected by JS -->
+                    </div>
                 </div>
             </div>
 
             <!-- Admin Announcements -->
-            <div style="background: white; border-radius: 16px; box-shadow: 0 15px 35px rgba(7, 29, 73, 0.05); border-top: 5px solid #d97706; overflow: hidden; padding: 30px;">
-                <h3 style="font-family: 'Poppins', sans-serif; font-size: 24px; color: var(--dark-blue); margin-bottom: 25px; border-bottom: 2px solid #f4f9ff; padding-bottom: 15px; display: flex; align-items: center; gap: 10px;">
-                    📢 Announcements
+            <div style="background: white; border-radius: 16px; box-shadow: 0 15px 35px rgba(7, 29, 73, 0.05); border-top: 5px solid #d97706; overflow: hidden; padding: 28px 24px 22px; position: relative;">
+                <h3 style="font-family: 'Poppins', sans-serif; font-size: 22px; color: var(--dark-blue); margin-bottom: 20px; border-bottom: 2px solid #f4f9ff; padding-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+                    <span style="display: flex; align-items: center; gap: 8px;">📢 Announcements</span>
+                    <span style="font-size: 11px; font-weight: 600; color: #64748b; background: #f1f5f9; padding: 3px 10px; border-radius: 20px;">⏸ Hover to pause</span>
                 </h3>
-                <div id="announcement-ticker" style="max-height: 350px; overflow-y: auto; padding-right: 15px;">
-                    <!-- Admin Announcements injected by JS -->
+                <div class="igyr-ticker-container">
+                    <div id="announcement-ticker" class="igyr-vertical-ticker">
+                        <!-- Admin Announcements injected by JS -->
+                    </div>
                 </div>
             </div>
 
@@ -1545,15 +1652,15 @@
 
     <!-- App Logic Scripts -->
     <script src="js/data-india.js"></script>
-    <script src="js/storage.js?v=1000041"></script>
-    <script src="js/public.js?v=1000041"></script>
+    <script src="js/storage.js?v=1000046"></script>
+    <script src="js/public.js?v=1000046"></script>
     <script src="/pwa-install.js?v=1000041"></script>
     <!-- Firebase Cloud Messaging SDK -->
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-messaging-compat.js"></script>
     <script src="js/notifications.js?v=1000041"></script>
     <!-- Full-Screen Announcement Banner -->
-    <script src="/announcement-banner.js?v=1000043"></script>
+    <script src="/announcement-banner.js?v=1000044"></script>
 
 
 <script>

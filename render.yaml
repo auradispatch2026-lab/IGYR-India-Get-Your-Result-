@@ -18,6 +18,8 @@ services:
         value: 3.9.16
       - key: MONGO_URI
         sync: false
+      - key: PUBLIC_SITE_URL
+        value: https://igyr.co.in
 
   # ==========================================
   # SERVICE 2: Dedicated Admin Operations Deck
@@ -38,6 +40,8 @@ services:
         value: 3.9.16
       - key: MONGO_URI
         sync: false
+      - key: PUBLIC_SITE_URL
+        value: https://igyr.co.in
 
   # ==========================================
   # SERVICE 3: Dedicated SOC Security Operations Centre
@@ -63,6 +67,6 @@ services:
       - key: SOC_PASSWORD
         value: cutiee
       - key: MAIN_SERVER_URL
-        value: https://igyr-india-get-your-result.onrender.com
+        value: https://igyr.co.in
       - key: ADMIN_SERVER_URL
         value: https://igyr-admin-panel.onrender.com
