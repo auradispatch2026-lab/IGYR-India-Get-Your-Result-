@@ -463,17 +463,6 @@ def index():
         with open(file_path, 'r', encoding='utf-8') as f:
             content = f.read()
 
-        # Inject extra Google Search Console verification tokens from env if provided
-        extra_gsc = os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()
-        if extra_gsc:
-            extra_tags = []
-            for tok in [t.strip() for t in extra_gsc.split(',') if t.strip()]:
-                if tok not in content:
-                    safe_tok = html_lib.escape(tok, quote=True)
-                    extra_tags.append(f'    <meta name="google-site-verification" content="{safe_tok}" />')
-            if extra_tags:
-                content = content.replace('<head>', '<head>\n' + '\n'.join(extra_tags), 1)
-
         now_ts = time.time()
         if _policy_cache["text"] is None or (now_ts - _policy_cache["ts"]) > 30:
             try:
@@ -494,24 +483,6 @@ def index():
         return res
     except Exception:
         return send_from_directory(folder, 'index.html')
-
-@app.route('/google<token>.html')
-def google_html_verification(token):
-    """Serves Google Search Console HTML file verification via static file or GOOGLE_VERIFICATION_FILE env var."""
-    if not re.fullmatch(r'[a-zA-Z0-9_-]+', token):
-        return make_response("Not Found", 404)
-    filename = f"google{token}.html"
-    folder = get_asset_folder(filename)
-    file_path = os.path.join(folder, filename)
-    if os.path.isfile(file_path):
-        return send_from_directory(folder, filename, mimetype='text/html')
-
-    env_files = [v.strip() for v in os.environ.get("GOOGLE_VERIFICATION_FILE", "").split(",") if v.strip()]
-    if filename in env_files or token in env_files:
-        res = make_response(f"google-site-verification: {filename}", 200)
-        res.headers['Content-Type'] = 'text/html; charset=utf-8'
-        return res
-    return make_response("Not Found", 404)
 
 @app.route('/favicon.ico')
 def favicon():

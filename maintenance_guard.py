@@ -83,7 +83,6 @@ def init_maintenance_guard(app, db):
                           '/robots.txt', '/sitemap.xml', '/sitemap_index.xml', '/sitemap',
                           '/sw.js', '/firebase-messaging-sw.js', '/igyr-logo.jpg', '/logo.png',
                           '/api/status/maintenance', '/soc/api/status', '/api/admin/login-status') or
-            re.fullmatch(r'/google[a-zA-Z0-9_-]+\.html', norm_path) or
             path.startswith('/css/') or
             path.startswith('/js/') or
             path.startswith('/assets/')):
