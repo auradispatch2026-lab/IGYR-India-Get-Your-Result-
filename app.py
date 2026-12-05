@@ -53,8 +53,9 @@ def canonical_domain_redirect():
         return None
 
     if host.endswith('.onrender.com') or host == f'www.{target_host}':
+        dest_path = '/' if path in ('/institute-login.html', '/institute-login') else path
         qs = request.query_string.decode('utf-8', errors='ignore')
-        target = f"{PUBLIC_SITE_URL}{path}" + (f"?{qs}" if qs else "")
+        target = f"{PUBLIC_SITE_URL}{dest_path}" + (f"?{qs}" if qs else "")
         return redirect(target, code=301)
     return None
 
@@ -682,38 +683,8 @@ def terms_page():
 
 @app.route('/institute-login.html')
 @app.route('/institute-login')
-def institute_login_removed():
-    html_404 = """<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="robots" content="noindex, nofollow">
-    <title>404 Not Found - IGYR</title>
-    <!-- Favicon & Touch Icons -->
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <link rel="icon" type="image/png" href="/favicon.png">
-    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png">
-    <style>
-        body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f8fafc; color: #071d49; text-align: center; padding: 80px 20px; margin: 0; }
-        .box { max-width: 520px; margin: 0 auto; background: white; padding: 40px 30px; border-radius: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.06); border: 1px solid #e2e8f0; }
-        h1 { font-size: 56px; margin: 0 0 10px; color: #1e3a8a; font-weight: 800; }
-        h2 { font-size: 22px; margin: 0 0 15px; color: #1e293b; font-weight: 700; }
-        p { color: #64748b; font-size: 15px; line-height: 1.6; margin-bottom: 30px; }
-        a { display: inline-block; background: #1266d6; color: white; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-weight: 600; font-size: 15px; transition: background 0.2s; }
-        a:hover { background: #0c4da3; }
-    </style>
-</head>
-<body>
-    <div class="box">
-        <h1>404</h1>
-        <h2>Page Not Found</h2>
-        <p>The Institute Login portal is not available and has been permanently removed.</p>
-        <a href="/">← Return to Homepage</a>
-    </div>
-</body>
-</html>"""
-    return (html_404, 404)
+def institute_login_redirect():
+    return redirect(f"{PUBLIC_SITE_URL}/", code=301)
 
 
 
