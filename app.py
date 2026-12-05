@@ -17,11 +17,7 @@ PUBLIC_SITE_URL = os.environ.get("PUBLIC_SITE_URL", "https://igyr.co.in").rstrip
 app = Flask(__name__, static_folder='.', static_url_path='')
 CORS(app, resources={r"/api/*": {"origins": [
     "https://igyr.co.in",
-    "https://www.igyr.co.in",
-    "https://igyr-india-get-your-result.onrender.com",
-    "http://127.0.0.1:5005",
-    "http://localhost:5005",
-    "http://127.0.0.1:5500"
+    "https://www.igyr.co.in"
 ]}})
 
 # Connect to MongoDB
@@ -35,7 +31,7 @@ init_maintenance_guard(app, db)
 
 @app.before_request
 def canonical_domain_redirect():
-    """301 redirect legacy onrender.com and www hosts to canonical https://igyr.co.in."""
+    """301 redirect legacy Render subdomain and www hosts to canonical https://igyr.co.in."""
     if request.method not in ('GET', 'HEAD'):
         return None
     path = request.path
@@ -56,7 +52,7 @@ def canonical_domain_redirect():
             return redirect(target, code=301)
         return None
 
-    if host in ('igyr-india-get-your-result.onrender.com', f'www.{target_host}'):
+    if host.endswith('.onrender.com') or host == f'www.{target_host}':
         qs = request.query_string.decode('utf-8', errors='ignore')
         target = f"{PUBLIC_SITE_URL}{path}" + (f"?{qs}" if qs else "")
         return redirect(target, code=301)
