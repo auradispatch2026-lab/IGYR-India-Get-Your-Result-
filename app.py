@@ -22,7 +22,7 @@ CORS(app, resources={r"/api/*": {"origins": [
 
 # Connect to MongoDB
 MONGO_URI = os.environ.get("MONGO_URI", "mongodb+srv://auradispatch2026_db_user:611LdmEjTS7WeqKW@cluster0.z9xcllt.mongodb.net/?appName=Cluster0")
-client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000)
+client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000, socketTimeoutMS=8000)
 db = client['igyr_database']
 
 # Initialize Maintenance & Security Guard (controlled remotely by SOC server)
@@ -435,10 +435,6 @@ def _async_startup_tasks():
         init_db()
     except Exception as err:
         print("⚠️ Deferred init_db error:", err)
-    try:
-        ensure_firebase_initialized()
-    except Exception:
-        pass
 
 threading.Thread(target=_async_startup_tasks, daemon=True).start()
 
@@ -558,6 +554,8 @@ def webmanifest():
     return send_from_directory(folder, 'site.webmanifest', mimetype='application/manifest+json')
 
 @app.route('/sitemap.xml', methods=['GET', 'HEAD'], strict_slashes=False)
+@app.route('/sitemap_index.xml', methods=['GET', 'HEAD'], strict_slashes=False)
+@app.route('/sitemap', methods=['GET', 'HEAD'], strict_slashes=False)
 def sitemap():
     folder = get_asset_folder('sitemap.xml')
     file_path = os.path.join(folder, 'sitemap.xml')

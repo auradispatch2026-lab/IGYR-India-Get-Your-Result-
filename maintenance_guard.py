@@ -75,14 +75,15 @@ def init_maintenance_guard(app, db):
     def intercept_maintenance():
         path = request.path
 
+        norm_path = path.rstrip('/') or '/'
         # Always exempt static assets, health probes, status checks, SEO/verification files, and the maintenance page itself
-        if (path in ('/health', '/maintenance.html', '/favicon.ico', '/favicon.png',
-                     '/favicon-48x48.png', '/favicon-96x96.png', '/favicon-192x192.png',
-                     '/favicon-512x512.png', '/apple-touch-icon.png', '/site.webmanifest',
-                     '/robots.txt', '/sitemap.xml',
-                     '/sw.js', '/firebase-messaging-sw.js', '/igyr-logo.jpg', '/logo.png',
-                     '/api/status/maintenance', '/soc/api/status', '/api/admin/login-status') or
-            re.fullmatch(r'/google[a-zA-Z0-9_-]+\.html', path) or
+        if (norm_path in ('/health', '/maintenance.html', '/favicon.ico', '/favicon.png',
+                          '/favicon-48x48.png', '/favicon-96x96.png', '/favicon-192x192.png',
+                          '/favicon-512x512.png', '/apple-touch-icon.png', '/site.webmanifest',
+                          '/robots.txt', '/sitemap.xml', '/sitemap_index.xml', '/sitemap',
+                          '/sw.js', '/firebase-messaging-sw.js', '/igyr-logo.jpg', '/logo.png',
+                          '/api/status/maintenance', '/soc/api/status', '/api/admin/login-status') or
+            re.fullmatch(r'/google[a-zA-Z0-9_-]+\.html', norm_path) or
             path.startswith('/css/') or
             path.startswith('/js/') or
             path.startswith('/assets/')):
