@@ -2,6 +2,7 @@ from flask import Flask, request, jsonify, send_from_directory, make_response
 from flask_cors import CORS
 from pymongo import MongoClient
 import os
+import time
 import html as html_lib
 from datetime import datetime
 import json
@@ -45,61 +46,74 @@ banner_col = db['banner']
 whatsapp_config_col = db['whatsapp_config']
 whatsapp_logs_col = db['whatsapp_logs']
 
-# Initialize Firebase Admin SDK for FCM Web Push
-import json
-import firebase_admin
-from firebase_admin import credentials, messaging
+# Lazy Firebase Admin SDK loader for FCM Web Push (speeds up server cold start)
+_firebase_lock = threading.Lock()
+_firebase_messaging = None
 
-try:
-    if not firebase_admin._apps:
-        fb_creds_env = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON")
-        app_dir = os.path.dirname(os.path.abspath(__file__))
-        sa_candidates = [
-            "/etc/secrets/firebase-service-account.json",
-            os.path.join(app_dir, "firebase-service-account.json"),
-            os.path.join(app_dir, "..", "firebase-service-account.json"),
-            os.path.join(app_dir, "india-get-your-result", "firebase-service-account.json"),
-            "firebase-service-account.json"
-        ]
-        sa_file = next((f for f in sa_candidates if os.path.isfile(f)), None)
+def ensure_firebase_initialized():
+    global _firebase_messaging
+    if _firebase_messaging is not None:
+        return _firebase_messaging
+    with _firebase_lock:
+        if _firebase_messaging is not None:
+            return _firebase_messaging
+        try:
+            import firebase_admin
+            from firebase_admin import credentials, messaging
+            if not firebase_admin._apps:
+                fb_creds_env = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON")
+                app_dir = os.path.dirname(os.path.abspath(__file__))
+                sa_candidates = [
+                    "/etc/secrets/firebase-service-account.json",
+                    os.path.join(app_dir, "firebase-service-account.json"),
+                    os.path.join(app_dir, "..", "firebase-service-account.json"),
+                    os.path.join(app_dir, "india-get-your-result", "firebase-service-account.json"),
+                    "firebase-service-account.json"
+                ]
+                sa_file = next((f for f in sa_candidates if os.path.isfile(f)), None)
 
-        cred_dict = None
-        if fb_creds_env:
-            raw_val = fb_creds_env.strip()
-            if not raw_val.startswith('{'):
-                try:
-                    import base64
-                    raw_val = base64.b64decode(raw_val).decode('utf-8')
-                except Exception:
-                    pass
-            try:
-                cred_dict = json.loads(raw_val)
-            except Exception as parse_err:
-                print("⚠️ Error parsing FIREBASE_SERVICE_ACCOUNT_JSON:", parse_err)
+                cred_dict = None
+                if fb_creds_env:
+                    raw_val = fb_creds_env.strip()
+                    if not raw_val.startswith('{'):
+                        try:
+                            import base64
+                            raw_val = base64.b64decode(raw_val).decode('utf-8')
+                        except Exception:
+                            pass
+                    try:
+                        cred_dict = json.loads(raw_val)
+                    except Exception as parse_err:
+                        print("⚠️ Error parsing FIREBASE_SERVICE_ACCOUNT_JSON:", parse_err)
 
-        if not cred_dict and sa_file:
-            try:
-                with open(sa_file, 'r', encoding='utf-8') as f:
-                    cred_dict = json.load(f)
-            except Exception as file_err:
-                print(f"⚠️ Error reading {sa_file}:", file_err)
+                if not cred_dict and sa_file:
+                    try:
+                        with open(sa_file, 'r', encoding='utf-8') as f:
+                            cred_dict = json.load(f)
+                    except Exception as file_err:
+                        print(f"⚠️ Error reading {sa_file}:", file_err)
 
-        if cred_dict and isinstance(cred_dict, dict):
-            if "private_key" in cred_dict and isinstance(cred_dict["private_key"], str):
-                pk = cred_dict["private_key"]
-                if "\\n" in pk:
-                    cred_dict["private_key"] = pk.replace("\\n", "\n")
-            cred = credentials.Certificate(cred_dict)
-            firebase_admin.initialize_app(cred)
-            print("✅ Firebase Admin SDK initialized successfully.")
-        else:
-            print("⚠️ Firebase Admin credentials not found. Provide FIREBASE_SERVICE_ACCOUNT_JSON or firebase-service-account.json.")
-except Exception as fb_init_err:
-    print("⚠️ Firebase Admin SDK initialization error:", fb_init_err)
+                if cred_dict and isinstance(cred_dict, dict):
+                    if "private_key" in cred_dict and isinstance(cred_dict["private_key"], str):
+                        pk = cred_dict["private_key"]
+                        if "\\n" in pk:
+                            cred_dict["private_key"] = pk.replace("\\n", "\n")
+                    cred = credentials.Certificate(cred_dict)
+                    firebase_admin.initialize_app(cred)
+                    print("✅ Firebase Admin SDK initialized successfully.")
+                else:
+                    print("⚠️ Firebase Admin credentials not found. Provide FIREBASE_SERVICE_ACCOUNT_JSON or firebase-service-account.json.")
+            if firebase_admin._apps:
+                _firebase_messaging = messaging
+                return _firebase_messaging
+        except Exception as fb_init_err:
+            print("⚠️ Firebase Admin SDK initialization error:", fb_init_err)
+    return None
 
 def send_push_notification_to_all(title, body, url="/search-result.html"):
     try:
-        if not firebase_admin._apps:
+        messaging = ensure_firebase_initialized()
+        if messaging is None:
             print("⚠️ Firebase Admin not initialized, skipping push.")
             return {"success": False, "error": "Firebase Admin not initialized"}
 
@@ -396,6 +410,10 @@ def _async_startup_tasks():
         init_db()
     except Exception as err:
         print("⚠️ Deferred init_db error:", err)
+    try:
+        ensure_firebase_initialized()
+    except Exception:
+        pass
 
 threading.Thread(target=_async_startup_tasks, daemon=True).start()
 
@@ -413,6 +431,8 @@ def get_asset_folder(filename):
             return abs_folder
     return os.path.abspath('.')
 
+
+_policy_cache = {"text": None, "ts": 0}
 
 @app.route('/')
 def index():
@@ -433,8 +453,15 @@ def index():
             if extra_tags:
                 content = content.replace('<head>', '<head>\n' + '\n'.join(extra_tags), 1)
 
-        settings_doc = settings_col.find_one({"id": "system_settings"}, {'_id': 0})
-        policy_text = (settings_doc.get('privacyPolicy') if settings_doc else None)
+        now_ts = time.time()
+        if _policy_cache["text"] is None or (now_ts - _policy_cache["ts"]) > 30:
+            try:
+                settings_doc = settings_col.find_one({"id": "system_settings"}, {'_id': 0, 'privacyPolicy': 1})
+                _policy_cache["text"] = (settings_doc.get('privacyPolicy') if settings_doc else "") or ""
+                _policy_cache["ts"] = now_ts
+            except Exception:
+                pass
+        policy_text = _policy_cache["text"]
         if policy_text:
             safe_policy = html_lib.escape(policy_text)
             target = 'id="front-policy-display" style="background: white; border: 1px solid #e2e8f0; border-radius: 12px; padding: 25px; font-size: 14px; line-height: 1.8; color: #334155; white-space: pre-wrap; word-break: break-word; max-height: 380px; overflow-y: auto; font-family: \'Inter\', -apple-system, sans-serif;">Loading legal policies...</div>'
@@ -505,7 +532,7 @@ def webmanifest():
     folder = get_asset_folder('site.webmanifest')
     return send_from_directory(folder, 'site.webmanifest', mimetype='application/manifest+json')
 
-@app.route('/sitemap.xml', methods=['GET', 'HEAD'])
+@app.route('/sitemap.xml', methods=['GET', 'HEAD'], strict_slashes=False)
 def sitemap():
     folder = get_asset_folder('sitemap.xml')
     file_path = os.path.join(folder, 'sitemap.xml')
@@ -513,7 +540,7 @@ def sitemap():
     if os.path.isfile(file_path):
         try:
             with open(file_path, 'r', encoding='utf-8') as f:
-                xml_data = f.read().strip()
+                xml_data = f.read().strip() + '\n'
         except Exception:
             xml_data = None
 
@@ -528,15 +555,15 @@ def sitemap():
             f'  <url><loc>{PUBLIC_SITE_URL}/verify-result.html</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>\n'
             f'  <url><loc>{PUBLIC_SITE_URL}/privacy.html</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>\n'
             f'  <url><loc>{PUBLIC_SITE_URL}/terms.html</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>\n'
-            '</urlset>'
+            '</urlset>\n'
         )
 
     res = make_response(xml_data, 200)
     res.headers['Content-Type'] = 'application/xml; charset=utf-8'
-    res.headers['Cache-Control'] = 'no-cache, max-age=0, must-revalidate'
+    res.headers['Cache-Control'] = 'public, max-age=300'
     return res
 
-@app.route('/robots.txt', methods=['GET', 'HEAD'])
+@app.route('/robots.txt', methods=['GET', 'HEAD'], strict_slashes=False)
 def robots():
     folder = get_asset_folder('robots.txt')
     file_path = os.path.join(folder, 'robots.txt')
@@ -565,7 +592,7 @@ def robots():
 
     res = make_response(robots_data, 200)
     res.headers['Content-Type'] = 'text/plain; charset=utf-8'
-    res.headers['Cache-Control'] = 'no-cache, max-age=0, must-revalidate'
+    res.headers['Cache-Control'] = 'public, max-age=300'
     return res
 
 @app.route('/sw.js')
@@ -1144,7 +1171,8 @@ def sync_notification_subscribers():
     if not verify_token():
         return jsonify({"error": "Unauthorized"}), 401
 
-    if not firebase_admin._apps:
+    messaging = ensure_firebase_initialized()
+    if messaging is None:
         return jsonify({"error": "Firebase Admin not initialized"}), 500
 
     tokens_docs = list(fcm_tokens_col.find({}, {"token": 1, "_id": 0}))
