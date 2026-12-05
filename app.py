@@ -525,8 +525,23 @@ def webmanifest():
     folder = get_asset_folder('site.webmanifest')
     return send_from_directory(folder, 'site.webmanifest', mimetype='application/manifest+json')
 
-@app.route('/sitemap.xml', methods=['GET', 'HEAD'], strict_slashes=False)
 @app.route('/sitemap_index.xml', methods=['GET', 'HEAD'], strict_slashes=False)
+def sitemap_index():
+    xml_data = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        '  <sitemap>\n'
+        f'    <loc>{PUBLIC_SITE_URL}/sitemap.xml</loc>\n'
+        '    <lastmod>2026-12-05</lastmod>\n'
+        '  </sitemap>\n'
+        '</sitemapindex>\n'
+    )
+    res = make_response(xml_data, 200)
+    res.headers['Content-Type'] = 'application/xml; charset=utf-8'
+    res.headers['Cache-Control'] = 'public, max-age=300'
+    return res
+
+@app.route('/sitemap.xml', methods=['GET', 'HEAD'], strict_slashes=False)
 @app.route('/sitemap', methods=['GET', 'HEAD'], strict_slashes=False)
 def sitemap():
     folder = get_asset_folder('sitemap.xml')
@@ -542,7 +557,9 @@ def sitemap():
     if not xml_data:
         xml_data = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n'
+            '        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"\n'
+            '        xsi:schemaLocation="http://www.sitemaps.org/schemas/sitemap/0.9 http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd">\n'
             f'  <url><loc>{PUBLIC_SITE_URL}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>\n'
             f'  <url><loc>{PUBLIC_SITE_URL}/search-result.html</loc><changefreq>daily</changefreq><priority>0.9</priority></url>\n'
             f'  <url><loc>{PUBLIC_SITE_URL}/about.html</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>\n'
