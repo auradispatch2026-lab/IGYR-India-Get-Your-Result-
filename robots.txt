@@ -2,6 +2,7 @@ User-agent: *
 Allow: /
 Disallow: /admin-
 Disallow: /institute-dashboard
+Disallow: /institute-register
 Disallow: /institute-upload
 Disallow: /institute-tabulation
 Disallow: /institute-drafts

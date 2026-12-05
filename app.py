@@ -9,6 +9,7 @@ import urllib.request
 import urllib.error
 import urllib.parse
 import re
+import threading
 
 PUBLIC_SITE_URL = os.environ.get("PUBLIC_SITE_URL", "https://igyr.co.in").rstrip('/')
 
@@ -24,7 +25,7 @@ CORS(app, resources={r"/api/*": {"origins": [
 
 # Connect to MongoDB
 MONGO_URI = os.environ.get("MONGO_URI", "mongodb+srv://auradispatch2026_db_user:611LdmEjTS7WeqKW@cluster0.z9xcllt.mongodb.net/?appName=Cluster0")
-client = MongoClient(MONGO_URI)
+client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000)
 db = client['igyr_database']
 
 # Initialize Maintenance & Security Guard (controlled remotely by SOC server)
@@ -43,15 +44,6 @@ fcm_tokens_col = db['fcm_tokens']
 banner_col = db['banner']
 whatsapp_config_col = db['whatsapp_config']
 whatsapp_logs_col = db['whatsapp_logs']
-
-# Automatic database self-healing for published results
-try:
-    results_col.update_many(
-        {"hideNotice": True, "status": "DRAFT"},
-        {"$set": {"status": "PUBLISHED"}}
-    )
-except Exception:
-    pass
 
 # Initialize Firebase Admin SDK for FCM Web Push
 import json
@@ -392,7 +384,20 @@ These terms are governed by the laws of India. Any disputes arising out of the u
             "updatedAt": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         })
 
-init_db()
+def _async_startup_tasks():
+    try:
+        results_col.update_many(
+            {"hideNotice": True, "status": "DRAFT"},
+            {"$set": {"status": "PUBLISHED"}}
+        )
+    except Exception:
+        pass
+    try:
+        init_db()
+    except Exception as err:
+        print("⚠️ Deferred init_db error:", err)
+
+threading.Thread(target=_async_startup_tasks, daemon=True).start()
 
 
 @app.route('/health')
@@ -500,18 +505,67 @@ def webmanifest():
     folder = get_asset_folder('site.webmanifest')
     return send_from_directory(folder, 'site.webmanifest', mimetype='application/manifest+json')
 
-@app.route('/sitemap.xml')
+@app.route('/sitemap.xml', methods=['GET', 'HEAD'])
 def sitemap():
     folder = get_asset_folder('sitemap.xml')
-    res = send_from_directory(folder, 'sitemap.xml', mimetype='application/xml')
-    res.headers['Cache-Control'] = 'public, max-age=3600'
+    file_path = os.path.join(folder, 'sitemap.xml')
+    xml_data = None
+    if os.path.isfile(file_path):
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                xml_data = f.read().strip()
+        except Exception:
+            xml_data = None
+
+    if not xml_data:
+        xml_data = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            f'  <url><loc>{PUBLIC_SITE_URL}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>\n'
+            f'  <url><loc>{PUBLIC_SITE_URL}/search-result.html</loc><changefreq>daily</changefreq><priority>0.9</priority></url>\n'
+            f'  <url><loc>{PUBLIC_SITE_URL}/about.html</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>\n'
+            f'  <url><loc>{PUBLIC_SITE_URL}/schemes.html</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>\n'
+            f'  <url><loc>{PUBLIC_SITE_URL}/verify-result.html</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>\n'
+            f'  <url><loc>{PUBLIC_SITE_URL}/privacy.html</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>\n'
+            f'  <url><loc>{PUBLIC_SITE_URL}/terms.html</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>\n'
+            '</urlset>'
+        )
+
+    res = make_response(xml_data, 200)
+    res.headers['Content-Type'] = 'application/xml; charset=utf-8'
+    res.headers['Cache-Control'] = 'no-cache, max-age=0, must-revalidate'
     return res
 
-@app.route('/robots.txt')
+@app.route('/robots.txt', methods=['GET', 'HEAD'])
 def robots():
     folder = get_asset_folder('robots.txt')
-    res = send_from_directory(folder, 'robots.txt', mimetype='text/plain')
-    res.headers['Cache-Control'] = 'public, max-age=3600'
+    file_path = os.path.join(folder, 'robots.txt')
+    robots_data = None
+    if os.path.isfile(file_path):
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                robots_data = f.read()
+        except Exception:
+            robots_data = None
+
+    if not robots_data:
+        robots_data = (
+            "User-agent: *\n"
+            "Allow: /\n"
+            "Disallow: /admin-\n"
+            "Disallow: /institute-dashboard\n"
+            "Disallow: /institute-register\n"
+            "Disallow: /institute-upload\n"
+            "Disallow: /institute-tabulation\n"
+            "Disallow: /institute-drafts\n"
+            "Disallow: /institute-settings\n"
+            "Disallow: /api/\n\n"
+            f"Sitemap: {PUBLIC_SITE_URL}/sitemap.xml\n"
+        )
+
+    res = make_response(robots_data, 200)
+    res.headers['Content-Type'] = 'text/plain; charset=utf-8'
+    res.headers['Cache-Control'] = 'no-cache, max-age=0, must-revalidate'
     return res
 
 @app.route('/sw.js')
