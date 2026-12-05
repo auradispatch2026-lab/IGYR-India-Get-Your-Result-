@@ -1,4 +1,4 @@
-from flask import Flask, request, jsonify, send_from_directory, make_response
+from flask import Flask, request, jsonify, send_from_directory, make_response, redirect
 from flask_cors import CORS
 from pymongo import MongoClient
 import os
@@ -32,6 +32,35 @@ db = client['igyr_database']
 # Initialize Maintenance & Security Guard (controlled remotely by SOC server)
 from maintenance_guard import init_maintenance_guard
 init_maintenance_guard(app, db)
+
+@app.before_request
+def canonical_domain_redirect():
+    """301 redirect legacy onrender.com and www hosts to canonical https://igyr.co.in."""
+    if request.method not in ('GET', 'HEAD'):
+        return None
+    path = request.path
+    if path in ('/health', '/robots.txt') or path.startswith('/api/') or path.startswith('/soc/api/'):
+        return None
+
+    raw_host = (request.headers.get('X-Forwarded-Host') or request.host or '').split(',')[0]
+    host = raw_host.split(':')[0].strip().lower()
+    if not host or host in ('127.0.0.1', 'localhost'):
+        return None
+
+    target_host = urllib.parse.urlparse(PUBLIC_SITE_URL).netloc.lower()
+    if not target_host or host == target_host:
+        proto = (request.headers.get('X-Forwarded-Proto') or '').split(',')[0].strip().lower()
+        if host == target_host and proto == 'http':
+            qs = request.query_string.decode('utf-8', errors='ignore')
+            target = f"{PUBLIC_SITE_URL}{path}" + (f"?{qs}" if qs else "")
+            return redirect(target, code=301)
+        return None
+
+    if host in ('igyr-india-get-your-result.onrender.com', f'www.{target_host}'):
+        qs = request.query_string.decode('utf-8', errors='ignore')
+        target = f"{PUBLIC_SITE_URL}{path}" + (f"?{qs}" if qs else "")
+        return redirect(target, code=301)
+    return None
 
 # Collections
 institutes_col = db['institutes']
