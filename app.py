@@ -532,7 +532,7 @@ def sitemap_index():
         '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
         '  <sitemap>\n'
         f'    <loc>{PUBLIC_SITE_URL}/sitemap.xml</loc>\n'
-        '    <lastmod>2026-12-05</lastmod>\n'
+        '    <lastmod>2026-12-07</lastmod>\n'
         '  </sitemap>\n'
         '</sitemapindex>\n'
     )
@@ -591,7 +591,9 @@ def robots():
         robots_data = (
             "User-agent: *\n"
             "Allow: /\n"
+            "Disallow: /admin\n"
             "Disallow: /admin-\n"
+            "Disallow: /soc/\n"
             "Disallow: /institute-dashboard\n"
             "Disallow: /institute-register\n"
             "Disallow: /institute-upload\n"
