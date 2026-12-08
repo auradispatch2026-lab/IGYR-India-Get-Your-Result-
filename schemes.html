@@ -1371,9 +1371,11 @@
             if (!container) return;
 
             const schemes = (typeof getSchemes === 'function') ? getSchemes() : [];
-            container.innerHTML = '';
-
             if (!schemes || schemes.length === 0) {
+                // Preserve server-rendered scheme cards for crawlers and initial paint until /api/sync hydrates live data
+                if (container.querySelector('.scheme-card')) {
+                    return;
+                }
                 container.innerHTML = `
                     <div style="grid-column: 1/-1; text-align: center; padding: 60px 20px; background: #fff; border-radius: 16px;">
                         <h3 style="color: #071d49; margin-bottom: 10px;">Schemes Updating...</h3>
@@ -1382,6 +1384,7 @@
                 `;
                 return;
             }
+            container.innerHTML = '';
 
             schemes.forEach((sch, idx) => {
                 const colorClass = 'color-' + (sch.color || 'blue');

@@ -176,6 +176,11 @@
 
   async function initAnnouncementBanner() {
     try {
+      // Avoid blocking search engine crawlers with a full-screen overlay modal
+      const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+      if (/bot|crawl|spider|google-inspectiontool|mediapartners-google|adsbot-google|bingbot|slurp|duckduckbot|baiduspider|yandex/i.test(ua)) {
+        return;
+      }
       const apiBase = getBannerApiBase();
       // Added cache-buster ?_t= to guarantee fresh load on mobile networks
       const res = await fetch(apiBase + '/banner?_t=' + Date.now());

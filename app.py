@@ -13,6 +13,17 @@ import re
 import threading
 
 PUBLIC_SITE_URL = os.environ.get("PUBLIC_SITE_URL", "https://igyr.co.in").rstrip('/')
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "cutiee")
+ADMIN_AUTH_TOKEN = os.environ.get("ADMIN_AUTH_TOKEN", "igyr_super_secret_auth_token_8829")
+INST_AUTH_TOKEN = os.environ.get("INST_AUTH_TOKEN", "igyr_inst_secret_auth_token_7731")
+
+BLOCKED_STATIC_EXTENSIONS = (
+    '.py', '.pyc', '.pyo', '.pyd', '.yaml', '.yml', '.md', '.env',
+    '.json', '.txt', '.log', '.bak', '.sql', '.sh', '.ini', '.cfg',
+    '.toml', '.key', '.pem', '.crt', '.lock'
+)
+BLOCKED_STATIC_BASENAMES = {'procfile', 'dockerfile', 'makefile', 'readme', 'license'}
 
 app = Flask(__name__, static_folder='.', static_url_path='')
 CORS(app, resources={r"/api/*": {"origins": [
@@ -28,6 +39,28 @@ db = client['igyr_database']
 # Initialize Maintenance & Security Guard (controlled remotely by SOC server)
 from maintenance_guard import init_maintenance_guard
 init_maintenance_guard(app, db)
+
+@app.before_request
+def block_sensitive_static_files():
+    """Prevent Flask static_folder='.' from serving backend code, configs, or secret files."""
+    raw_path = urllib.parse.unquote(request.path or '')
+    norm_path = raw_path.strip().lower()
+    if not norm_path or norm_path == '/':
+        return None
+    if norm_path.startswith('/api/') or norm_path.startswith('/soc/api/'):
+        return None
+    if norm_path == '/robots.txt':
+        return None
+
+    clean_path = norm_path.rstrip('/')
+    segments = [seg for seg in clean_path.split('/') if seg]
+    if any(seg.startswith('.') and seg != '.well-known' for seg in segments):
+        return make_response('Not Found', 404)
+
+    basename = segments[-1] if segments else ''
+    if basename in BLOCKED_STATIC_BASENAMES or clean_path.endswith(BLOCKED_STATIC_EXTENSIONS):
+        return make_response('Not Found', 404)
+    return None
 
 @app.before_request
 def canonical_domain_redirect():
@@ -657,6 +690,132 @@ def announcement_banner_script():
     res.headers['Cache-Control'] = 'no-cache, must-revalidate'
     return res
 
+DEFAULT_SCHEMES_FALLBACK = [
+    {
+        "id": "SCH_001",
+        "name": "Normal Tabulation Scheme",
+        "rate": "5",
+        "unit": "per student",
+        "badge": "Standard",
+        "color": "blue",
+        "features": [
+            "Standard Tabulation Register sheet generation",
+            "Printable landscape gazette for official records",
+            "Roll number & student name index",
+            "Basic verification & export"
+        ],
+        "desc": "Best for schools needing standard annual tabulation registers and fast record generation."
+    },
+    {
+        "id": "SCH_002",
+        "name": "Tabulation-Wise Rate Scheme",
+        "rate": "8",
+        "unit": "per student",
+        "badge": "Popular",
+        "color": "purple",
+        "features": [
+            "Complete Tabulation-wise gazette generation",
+            "Digital Marksheet with Scannable Barcode",
+            "Class-wise & Exam-wise filter tabulation",
+            "Instant online result search by roll number"
+        ],
+        "desc": "Ideal for colleges and high schools wanting both gazette tabulation and online student marksheet access."
+    },
+    {
+        "id": "SCH_003",
+        "name": "Premium Digital & Verification Scheme",
+        "rate": "12",
+        "unit": "per student",
+        "badge": "Complete",
+        "color": "green",
+        "features": [
+            "Full Tabulation Register + Digital Marksheets",
+            "Custom Institute Logo & Authorized Signatures",
+            "Unique Marksheet Verification ID (VID)",
+            "Tamper-proof online verification portal",
+            "Permanent MongoDB Cloud Archive"
+        ],
+        "desc": "Complete digital solution with school branding, verification security, and unlimited PDF marksheets."
+    }
+]
+
+_schemes_cache = {"items": None, "ts": 0}
+
+
+def _render_schemes_ssr_html(schemes):
+    cards = []
+    for idx, sch in enumerate(schemes):
+        color = html_lib.escape(str(sch.get('color') or 'blue'))
+        badge = str(sch.get('badge') or '').strip()
+        badge_html = f'<span class="scheme-badge">{html_lib.escape(badge)}</span>' if badge else '<span></span>'
+        name = html_lib.escape(str(sch.get('name') or 'Tabulation Scheme'))
+        desc = html_lib.escape(str(sch.get('desc') or 'Complete student marksheet tabulation and digital publication support.'))
+        rate = html_lib.escape(str(sch.get('rate') or '0'))
+        unit = html_lib.escape(str(sch.get('unit') or 'student'))
+
+        raw_features = sch.get('features')
+        if isinstance(raw_features, list):
+            features_list = [str(f).strip() for f in raw_features if str(f).strip()]
+        elif isinstance(raw_features, str):
+            features_list = [s.strip() for s in raw_features.splitlines() if s.strip()]
+        elif sch.get('desc'):
+            features_list = [str(sch.get('desc')).strip()]
+        else:
+            features_list = []
+
+        features_html = ''.join(
+            f'<li><span class="check-icon">✓</span> <span>{html_lib.escape(f)}</span></li>'
+            for f in features_list
+        )
+        cards.append(
+            f'<div class="scheme-card color-{color}">'
+            f'<div>'
+            f'<div class="card-top">{badge_html}<span style="font-size: 12px; font-weight: 600; color: #64748b;">Tabulation</span></div>'
+            f'<h3 class="scheme-name">{name}</h3>'
+            f'<p class="scheme-desc">{desc}</p>'
+            f'<div class="price-box"><div class="price-container">'
+            f'<span class="currency-sym">₹</span><span class="price-amount">{rate}</span><span class="unit-label">/{unit}</span>'
+            f'</div></div>'
+            f'<ul class="features-list">{features_html}</ul>'
+            f'</div>'
+            f'<div><button type="button" class="btn-card" onclick="openSchemeApplicationByIndex({idx})">Choose This Scheme →</button></div>'
+            f'</div>'
+        )
+    return '\n'.join(cards)
+
+
+@app.route('/schemes.html')
+def schemes_page():
+    folder = get_asset_folder('schemes.html')
+    file_path = os.path.join(folder, 'schemes.html')
+    try:
+        with open(file_path, 'r', encoding='utf-8') as f:
+            content = f.read()
+
+        now_ts = time.time()
+        if _schemes_cache["items"] is None or (now_ts - _schemes_cache["ts"]) > 30:
+            try:
+                docs = list(schemes_col.find({}, {'_id': 0}))
+                if docs:
+                    _schemes_cache["items"] = docs
+                    _schemes_cache["ts"] = now_ts
+            except Exception:
+                pass
+
+        schemes = _schemes_cache["items"] or DEFAULT_SCHEMES_FALLBACK
+        ssr_html = _render_schemes_ssr_html(schemes)
+        placeholder = '<!-- Dynamically populated from MongoDB via storage.js -->'
+        if placeholder in content and ssr_html:
+            content = content.replace(placeholder, ssr_html, 1)
+
+        res = make_response(content)
+        res.headers['Content-Type'] = 'text/html; charset=utf-8'
+        res.headers['Cache-Control'] = 'no-cache'
+        return res
+    except Exception:
+        return send_from_directory(folder, 'schemes.html')
+
+
 @app.route('/privacy.html')
 @app.route('/privacy')
 def privacy_page():
@@ -771,9 +930,9 @@ def admin_login():
         pass
 
     data = request.json
-    # The secure password is ONLY stored here on the server
-    if data and data.get('username') == 'admin' and data.get('password') == 'cutiee':
-        return jsonify({"success": True, "token": "igyr_super_secret_auth_token_8829"}), 200
+    # The secure password is ONLY stored here on the server / Render env vars
+    if data and data.get('username') == ADMIN_USERNAME and data.get('password') == ADMIN_PASSWORD:
+        return jsonify({"success": True, "token": ADMIN_AUTH_TOKEN}), 200
     return jsonify({"success": False, "message": "Invalid credentials"}), 401
 
 @app.route('/api/admin/login-status', methods=['GET'])
@@ -794,7 +953,7 @@ def institute_login():
     password = data.get('password')
     inst = institutes_col.find_one({"id": inst_id, "password": password})
     if inst:
-        return jsonify({"success": True, "token": "igyr_inst_secret_auth_token_7731"}), 200
+        return jsonify({"success": True, "token": INST_AUTH_TOKEN}), 200
     return jsonify({"success": False, "message": "Invalid credentials"}), 401
 
 _sync_cache = None
@@ -888,7 +1047,7 @@ def verify_token():
         return False
     token = auth_header.split(' ')[1]
     # Accept both super admin and institute tokens for saving data
-    return token in ["igyr_super_secret_auth_token_8829", "igyr_inst_secret_auth_token_7731"]
+    return token in [ADMIN_AUTH_TOKEN, INST_AUTH_TOKEN]
 
 # API Routes for saving data
 

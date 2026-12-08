@@ -36,7 +36,7 @@ window.DEFAULT_TERMS_CONDITIONS = `INDIA GET YOUR RESULT (IGYR) - TERMS & CONDIT
 Last Updated: October 2026
 
 1. Acceptance of Terms
-By accessing or using India Get Your Result (https://igyr-india-get-your-result.onrender.com/), educational institutions, administrators, students, and parents agree to be bound by these Terms and Conditions.
+By accessing or using India Get Your Result (https://igyr.co.in/), educational institutions, administrators, students, and parents agree to be bound by these Terms and Conditions.
 
 2. Purpose of the Platform
 IGYR provides a digital infrastructure allowing registered schools, colleges, and coaching institutions across India to digitally publish, archive, and verify examination results, tabulation registers, and student credentials.
