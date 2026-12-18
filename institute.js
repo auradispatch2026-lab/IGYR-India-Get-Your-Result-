@@ -179,21 +179,38 @@ document.addEventListener('DOMContentLoaded', () => {
                 let insts = getInstitutes();
                 let idx = insts.findIndex(i => i.id === instId);
                 if (idx !== -1) {
-                    if (logoBase64) insts[idx].logo = logoBase64;
-                    if (signBase64) insts[idx].signature = signBase64;
+                    const settingsPayload = {};
+                    if (logoBase64) {
+                        insts[idx].logo = logoBase64;
+                        settingsPayload.logo = logoBase64;
+                    }
+                    if (signBase64) {
+                        insts[idx].signature = signBase64;
+                        settingsPayload.signature = signBase64;
+                    }
                     
                     // Check if remove flags are set
                     if (window._removeLogoFlag) {
                         delete insts[idx].logo;
+                        settingsPayload.removeLogo = true;
                         window._removeLogoFlag = false;
                     }
                     if (window._removeSignFlag) {
                         delete insts[idx].signature;
+                        settingsPayload.removeSignature = true;
                         window._removeSignFlag = false;
                     }
                     
-                    saveInstitutes(insts);
-                    alert("Institute settings updated successfully!"); loadPreviews();
+                    if (typeof saveInstituteSettings === 'function') {
+                        saveInstituteSettings(instId, settingsPayload).then(() => {
+                            alert("Institute settings updated successfully!");
+                            loadPreviews();
+                        });
+                    } else {
+                        saveInstitutes(insts);
+                        alert("Institute settings updated successfully!");
+                        loadPreviews();
+                    }
                     if(logoInput) logoInput.value = "";
                     if(signInput) signInput.value = "";
                 }
@@ -244,6 +261,7 @@ window.togglePublishStatus = function(examName, newStatus) {
         results.forEach(r => {
             if(r.instId === instId && r.exam === examName) {
                 r.status = newStatus;
+                r.hideNotice = false;
             }
         });
         saveResults(results).then(() => {
@@ -259,7 +277,7 @@ window.deleteExamResult = function(examName) {
         let instId = sessionStorage.getItem('inst_logged_in') || 'IGYR001';
         let results = getResults().filter(r => !(r.instId === instId && r.exam === examName));
         saveResults(results).then(() => {
-            alert(`Result status successfully changed to ${newStatus}!`);
+            alert(`All results for ${examName} deleted successfully!`);
             if (typeof window.renderInstituteDrafts === 'function') window.renderInstituteDrafts();
             if (typeof window.renderInstituteDashboard === 'function') window.renderInstituteDashboard();
         });

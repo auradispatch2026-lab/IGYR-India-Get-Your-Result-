@@ -12,6 +12,22 @@ import urllib.parse
 import re
 import threading
 
+from turso_db import (
+    find_result_by_query,
+    get_all_results,
+    get_institute_settings,
+    heal_hidden_drafts_to_published,
+    is_turso_configured,
+    load_local_env,
+    merge_institute_settings_list,
+    migrate_mongo_to_turso_if_needed,
+    replace_all_results,
+    update_exam_notice_visibility,
+    upsert_institute_settings,
+)
+
+load_local_env(os.path.dirname(os.path.abspath(__file__)))
+
 PUBLIC_SITE_URL = os.environ.get("PUBLIC_SITE_URL", "https://igyr.co.in").rstrip('/')
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "cutiee")
@@ -459,16 +475,14 @@ These terms are governed by the laws of India. Any disputes arising out of the u
 
 def _async_startup_tasks():
     try:
-        results_col.update_many(
-            {"hideNotice": True, "status": "DRAFT"},
-            {"$set": {"status": "PUBLISHED"}}
-        )
-    except Exception:
-        pass
-    try:
         init_db()
     except Exception as err:
         print("⚠️ Deferred init_db error:", err)
+    try:
+        migrate_mongo_to_turso_if_needed(institutes_col=institutes_col, results_col=results_col)
+        heal_hidden_drafts_to_published(results_col=results_col)
+    except Exception as err:
+        print("⚠️ Deferred Turso startup sync error:", err)
 
 threading.Thread(target=_async_startup_tasks, daemon=True).start()
 
@@ -982,7 +996,8 @@ def sync_data():
         institutes = list(institutes_col.find({}, {'_id': 0}))
         for inst in institutes:
             inst.pop('password', None)
-        results = list(results_col.find({}, {'_id': 0}))
+        institutes = merge_institute_settings_list(institutes, institutes_col=institutes_col, results_col=results_col)
+        results = get_all_results(results_col=results_col, institutes_col=institutes_col)
         notices = list(notices_col.find({}, {'_id': 0}))
         
         ql_doc = quicklinks_col.find_one({}, {'_id': 0})
@@ -1065,16 +1080,72 @@ def save_institutes():
                 inst['password'] = 'demo123' # Default for new institutes
         institutes_col.delete_many({})
         institutes_col.insert_many(data)
+        if is_turso_configured():
+            for inst in data:
+                inst_id = inst.get('id')
+                if inst_id:
+                    try:
+                        upsert_institute_settings(
+                            inst_id,
+                            logo=inst.get('logo'),
+                            signature=inst.get('signature'),
+                            remove_logo=('logo' not in inst or inst.get('logo') is None),
+                            remove_signature=('signature' not in inst or inst.get('signature') is None),
+                        )
+                    except Exception as t_err:
+                        print("⚠️ Turso institute settings sync warning:", t_err)
     invalidate_sync_cache()
     return jsonify({"status": "success"})
+
+@app.route('/api/institute/settings', methods=['POST'])
+def save_institute_settings():
+    if not verify_token(): return jsonify({"error": "Unauthorized"}), 401
+    data = request.json or {}
+    inst_id = (data.get('instId') or data.get('id') or '').strip()
+    if not inst_id:
+        return jsonify({"success": False, "error": "Missing instId"}), 400
+
+    remove_logo = bool(data.get('removeLogo', False))
+    remove_sig = bool(data.get('removeSignature', False))
+    logo = data.get('logo')
+    signature = data.get('signature')
+
+    if is_turso_configured():
+        upsert_institute_settings(
+            inst_id,
+            logo=logo,
+            signature=signature,
+            remove_logo=remove_logo,
+            remove_signature=remove_sig,
+        )
+    else:
+        update_ops = {}
+        unset_ops = {}
+        if remove_logo:
+            unset_ops['logo'] = ""
+        elif logo is not None:
+            update_ops['logo'] = logo
+        if remove_sig:
+            unset_ops['signature'] = ""
+        elif signature is not None:
+            update_ops['signature'] = signature
+        mongo_upd = {}
+        if update_ops:
+            mongo_upd['$set'] = update_ops
+        if unset_ops:
+            mongo_upd['$unset'] = unset_ops
+        if mongo_upd:
+            institutes_col.update_one({'id': inst_id}, mongo_upd)
+
+    invalidate_sync_cache()
+    return jsonify({"success": True, "instId": inst_id}), 200
 
 @app.route('/api/results', methods=['POST'])
 def save_results():
     if not verify_token(): return jsonify({"error": "Unauthorized"}), 401
     data = request.json
-    results_col.delete_many({})
+    replace_all_results(data or [], results_col=results_col)
     if data:
-        results_col.insert_many(data)
         # Automatic FCM Push Alert to all subscribed phones / browsers
         try:
             sample = data[0] if len(data) > 0 else {}
@@ -1103,10 +1174,7 @@ def dismiss_auto_notice():
         return jsonify({"error": "Missing instId or exam"}), 400
     
     # Safely flag hideNotice: True and GUARANTEE status remains PUBLISHED without wiping or deleting any records
-    results_col.update_many(
-        {"instId": inst_id, "exam": exam},
-        {"$set": {"hideNotice": True, "status": "PUBLISHED"}}
-    )
+    update_exam_notice_visibility(inst_id, exam, True, results_col=results_col)
     invalidate_sync_cache()
     return jsonify({
         "success": True,
@@ -1122,10 +1190,7 @@ def restore_auto_notice():
     if not inst_id or not exam:
         return jsonify({"error": "Missing instId or exam"}), 400
     
-    results_col.update_many(
-        {"instId": inst_id, "exam": exam},
-        {"$set": {"hideNotice": False, "status": "PUBLISHED"}}
-    )
+    update_exam_notice_visibility(inst_id, exam, False, results_col=results_col)
     invalidate_sync_cache()
     return jsonify({
         "success": True,
@@ -1138,16 +1203,23 @@ def verify_vid(vid):
     if not clean_vid:
         return jsonify({"success": False, "message": "Verification ID is required"}), 400
     try:
-        doc = results_col.find_one({
-            "$or": [
-                {"vid": {"$regex": f"^{re.escape(clean_vid)}$", "$options": "i"}},
-                {"roll": {"$regex": f"^{re.escape(clean_vid)}$", "$options": "i"}},
-                {"reg": {"$regex": f"^{re.escape(clean_vid)}$", "$options": "i"}}
-            ]
-        }, {"_id": 0})
+        doc = find_result_by_query(clean_vid, results_col=results_col, institutes_col=institutes_col)
+        if not doc and not is_turso_configured():
+            doc = results_col.find_one({
+                "$or": [
+                    {"vid": {"$regex": f"^{re.escape(clean_vid)}$", "$options": "i"}},
+                    {"roll": {"$regex": f"^{re.escape(clean_vid)}$", "$options": "i"}},
+                    {"reg": {"$regex": f"^{re.escape(clean_vid)}$", "$options": "i"}}
+                ]
+            }, {"_id": 0})
         if doc:
             inst_id = doc.get("instId")
-            inst = institutes_col.find_one({"id": inst_id}, {"_id": 0}) if inst_id else None
+            inst = institutes_col.find_one({"id": inst_id}, {"_id": 0, "password": 0}) if inst_id else None
+            if inst and inst_id:
+                t_sett = get_institute_settings(inst_id, institutes_col=institutes_col, results_col=results_col)
+                if t_sett:
+                    inst["logo"] = t_sett.get("logo")
+                    inst["signature"] = t_sett.get("signature")
             return jsonify({"success": True, "result": doc, "institute": inst}), 200
         return jsonify({"success": False, "message": f"No marksheet found matching '{clean_vid}'"}), 404
     except Exception as e:

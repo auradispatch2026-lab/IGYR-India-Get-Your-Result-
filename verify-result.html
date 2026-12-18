@@ -408,26 +408,24 @@
             flex: 1;
             min-width: 0;
         }
+        .student-name-label {
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.9px;
+            color: #64748b;
+            margin-bottom: 4px;
+        }
         .student-name-heading {
             font-family: 'Poppins', sans-serif;
-            font-size: 20px;
+            font-size: 28px;
             font-weight: 800;
             color: var(--navy);
-            margin: 0 0 8px;
+            margin: 0;
             text-transform: uppercase;
+            letter-spacing: 0.8px;
+            line-height: 1.25;
             word-break: break-word;
-        }
-        .identity-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-            gap: 6px 16px;
-            font-size: 13.5px;
-        }
-        .identity-item {
-            color: #64748b;
-        }
-        .identity-item strong {
-            color: #1e293b;
         }
 
         /* Details Section */
@@ -623,13 +621,7 @@
                 gap: 14px;
             }
             .student-name-heading {
-                font-size: 18px;
-            }
-            .identity-grid {
-                grid-template-columns: 1fr;
-                gap: 6px;
-                text-align: left;
-                width: 100%;
+                font-size: 22px;
             }
             .details-section {
                 padding: 16px 14px;
@@ -874,13 +866,8 @@
                         <div class="identity-section">
                             ${photoWrapHtml}
                             <div class="identity-details">
-                                <h3 class="student-name-heading">${res.name}</h3>
-                                <div class="identity-grid">
-                                    <div class="identity-item">Roll Number: <strong>${res.roll}</strong></div>
-                                    <div class="identity-item">Registration No: <strong>${res.reg}</strong></div>
-                                    <div class="identity-item">Father's Name: <strong>${res.fname || 'N/A'}</strong></div>
-                                    <div class="identity-item">Mother's Name: <strong>${res.mname || 'N/A'}</strong></div>
-                                </div>
+                                <div class="student-name-label">Verified Student Name</div>
+                                <h3 class="student-name-heading">${String(res.name || 'Student').toUpperCase()}</h3>
                             </div>
                         </div>
 
@@ -921,22 +908,9 @@
                                 </div>
                             </div>
 
-                            <!-- Action Buttons -->
-                            <div class="verification-actions">
-                                <button id="btn-open-marksheet" class="btn-view-marksheet">
-                                    🖨️ View &amp; Print Full Marksheet
-                                </button>
-                            </div>
-
                         </div>
                     </div>
                 `;
-
-                // Wire up full marksheet preview button
-                document.getElementById('btn-open-marksheet').addEventListener('click', () => {
-                    sessionStorage.setItem('current_result', JSON.stringify(res));
-                    window.open('result.html', '_blank');
-                });
             }
 
             function renderNotFound(query) {

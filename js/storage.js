@@ -239,6 +239,28 @@ function saveInstitutes(institutes) {
     });
 }
 
+function saveInstituteSettings(instId, settingsPayload) {
+    const idx = (window.IGYR_DB.institutes || []).findIndex(i => i.id === instId);
+    if (idx !== -1) {
+        if (settingsPayload.removeLogo) delete window.IGYR_DB.institutes[idx].logo;
+        else if (settingsPayload.logo !== undefined) window.IGYR_DB.institutes[idx].logo = settingsPayload.logo;
+        if (settingsPayload.removeSignature) delete window.IGYR_DB.institutes[idx].signature;
+        else if (settingsPayload.signature !== undefined) window.IGYR_DB.institutes[idx].signature = settingsPayload.signature;
+        persistLocalCache();
+    }
+    return fetch(API_BASE + '/institute/settings', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(Object.assign({ instId }, settingsPayload))
+    }).then(res => {
+        if (!res.ok) throw new Error("Server rejected save: " + res.statusText);
+        return res.json();
+    }).catch(e => {
+        console.error("Institute Settings Save Error:", e);
+        alert("Security Error: Please log out and log back in to refresh your security token!");
+    });
+}
+
 function saveResults(results) { 
     window.IGYR_DB.results = results;
     persistLocalCache();
